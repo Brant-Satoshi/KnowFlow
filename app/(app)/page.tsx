@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ArrowRight, BookmarkPlus, Edit3, Loader2, MoreHorizontal, Plus, Search, Trash2, X } from "lucide-react"
+import { ArrowRight, BookmarkPlus, Edit3, Globe, GlobeLock, Loader2, MoreHorizontal, Plus, Search, Trash2, X } from "lucide-react"
 import { PublicKnowledgeBases } from "./_components/home-public-kbs"
 import { useAppShell } from "./_components/app-shell-context"
 import { Button } from "@/components/ui/button"
@@ -144,6 +144,7 @@ function KBCard({
   onEdit,
   onDelete,
   onAddToRecent,
+  onToggleVisibility,
   isRecent,
   t,
   language,
@@ -153,6 +154,7 @@ function KBCard({
   onEdit: (kb: KnowledgeBase) => void
   onDelete: (kb: KnowledgeBase) => void
   onAddToRecent: (kb: KnowledgeBase) => void
+  onToggleVisibility: (kb: KnowledgeBase) => void
   isRecent: boolean
   t: ReturnType<typeof useLanguage>["home"]
   language: Language
@@ -186,6 +188,16 @@ function KBCard({
                 {t.addToRecent}
               </DropdownMenuItem>
             )}
+            {(kb.role === "owner" || kb.role === "admin") && (
+              <DropdownMenuItem onSelect={() => onToggleVisibility(kb)}>
+                {kb.visibility === "public" ? (
+                  <GlobeLock className="size-4" />
+                ) : (
+                  <Globe className="size-4" />
+                )}
+                {kb.visibility === "public" ? t.unpublishAction : t.publishAction}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               onSelect={() => onDelete(kb)}
               className="text-destructive focus:text-destructive"
@@ -209,7 +221,15 @@ function KBCard({
           animationDelay: `${index * 55}ms`,
         }}
       >
-        <span className="font-mono text-[11px] font-medium text-muted-foreground">{volNum}</span>
+        <span className="flex items-center justify-between font-mono text-[11px] font-medium text-muted-foreground">
+          {volNum}
+          {kb.visibility === "public" && (
+            <span className="flex items-center gap-1 text-[10px] text-primary">
+              <Globe className="size-3" />
+              {t.publicBadge}
+            </span>
+          )}
+        </span>
         <div>
           <p className="font-sans line-clamp-2 text-[18px] font-semibold leading-snug tracking-[-0.015em] text-foreground">
             {kb.name}
@@ -269,6 +289,9 @@ export default function HomePage() {
   const [isUpdating, setIsUpdating] = useState(false)
   const [deletingKnowledgeBase, setDeletingKnowledgeBase] = useState<KnowledgeBase | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
+  const [visibilityKnowledgeBase, setVisibilityKnowledgeBase] = useState<KnowledgeBase | null>(null)
+  const [isTogglingVisibility, setIsTogglingVisibility] = useState(false)
+  const [publicRefreshToken, setPublicRefreshToken] = useState(0)
   const [searchQuery, setSearchQuery] = useState("")
   const [recentIds, setRecentIds] = useState<string[]>([])
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([])
@@ -480,6 +503,47 @@ export default function HomePage() {
     }
   }
 
+  const handleToggleVisibility = async () => {
+    if (!visibilityKnowledgeBase) return
+    const next = visibilityKnowledgeBase.visibility === "public" ? "private" : "public"
+    setIsTogglingVisibility(true)
+    try {
+      const data = await httpClient.patch<{ knowledgeBase: KnowledgeBase }>(
+        `/api/knowledge-bases/${visibilityKnowledgeBase.id}/visibility`,
+        { visibility: next },
+      )
+      // The PATCH response carries no chunkCount/role (list-only fields) — merge, don't replace.
+      setKnowledgeBases((prev) =>
+        sortKnowledgeBases(
+          prev.map((kb) =>
+            kb.id === data.knowledgeBase.id
+              ? { ...data.knowledgeBase, chunkCount: kb.chunkCount, role: kb.role }
+              : kb
+          )
+        )
+      )
+      setVisibilityKnowledgeBase(null)
+      setPublicRefreshToken((n) => n + 1)
+      toast({
+        title: next === "public" ? t.publishSuccessTitle : t.unpublishSuccessTitle,
+        description: (next === "public" ? t.publishSuccessDesc : t.unpublishSuccessDesc).replace(
+          "{name}",
+          data.knowledgeBase.name
+        ),
+      })
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) {
+        showErrorToast(error.message || t.visibilityUpdateFailed)
+        setVisibilityKnowledgeBase(null)
+        await fetchKnowledgeBases(activeWorkspaceId)
+        return
+      }
+      showErrorToast(error instanceof Error ? error.message : t.visibilityUpdateFailed)
+    } finally {
+      setIsTogglingVisibility(false)
+    }
+  }
+
   const filteredKnowledgeBases = useMemo(() => {
     const sorted = sortKnowledgeBases(knowledgeBases)
     if (!searchQuery.trim()) return sorted
@@ -576,6 +640,7 @@ export default function HomePage() {
                     pushRecentId(kb.id)
                     setRecentIds(getRecentIds())
                   }}
+                  onToggleVisibility={setVisibilityKnowledgeBase}
                   isRecent={recentIds.includes(kb.id)}
                   t={t}
                   language={language}
@@ -595,7 +660,18 @@ export default function HomePage() {
         {/* Gate on !isLoading so this section paints once in its final spot —
             otherwise the collapsing loading skeletons above it shove it upward
             (a large layout shift / CLS hit, worst on a single-column phone). */}
-        {!isLoading && !searchQuery.trim() && <PublicKnowledgeBases t={t} language={language} />}
+        {!isLoading && !searchQuery.trim() && (
+          <PublicKnowledgeBases
+            t={t}
+            language={language}
+            workspaces={workspaces}
+            activeWorkspaceId={activeWorkspaceId}
+            refreshToken={publicRefreshToken}
+            onCloned={() => {
+              void fetchKnowledgeBases(activeWorkspaceId)
+            }}
+          />
+        )}
       </main>
 
       {/* ── Create dialog ───────────────────────────────────────────── */}
@@ -731,6 +807,58 @@ export default function HomePage() {
         icon={<Trash2 className="size-4 " />}
         onConfirm={handleDeleteKnowledgeBase}
       />
+
+      {/* ── Publish / unpublish dialog ──────────────────────────────── */}
+      <Dialog
+        open={visibilityKnowledgeBase !== null}
+        onOpenChange={(open) => !isTogglingVisibility && !open && setVisibilityKnowledgeBase(null)}
+      >
+        <DialogContent className="rounded-[1.1rem] border-black/8 bg-popover dark:border-white/8 dark:bg-popover">
+          <DialogHeader>
+            <DialogTitle>
+              {visibilityKnowledgeBase?.visibility === "public"
+                ? t.unpublishConfirmTitle
+                : t.publishConfirmTitle}
+            </DialogTitle>
+            <DialogDescription className="mt-2 text-sm/6 text-muted-foreground">
+              {(visibilityKnowledgeBase?.visibility === "public"
+                ? t.unpublishConfirmDesc
+                : t.publishConfirmDesc
+              ).replace("{name}", visibilityKnowledgeBase?.name || "")}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setVisibilityKnowledgeBase(null)}
+              disabled={isTogglingVisibility}
+              className="rounded-lg"
+            >
+              {t.cancel}
+            </Button>
+            <Button
+              onClick={handleToggleVisibility}
+              disabled={isTogglingVisibility}
+              className="rounded-lg"
+            >
+              {isTogglingVisibility ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : visibilityKnowledgeBase?.visibility === "public" ? (
+                <GlobeLock className="size-4" />
+              ) : (
+                <Globe className="size-4" />
+              )}
+              {isTogglingVisibility
+                ? visibilityKnowledgeBase?.visibility === "public"
+                  ? t.unpublishing
+                  : t.publishing
+                : visibilityKnowledgeBase?.visibility === "public"
+                  ? t.unpublishAction
+                  : t.publishAction}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ── Workspace dialogs ───────────────────────────────────────── */}
       <WorkspaceMembersDialog
