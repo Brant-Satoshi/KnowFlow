@@ -61,7 +61,7 @@ Auth (`schema/auth.ts`):
 - `workspace_invites` — id, workspace_id (FK), role, token, created_by (FK), expires_at
 
 Core (`schema/core.ts`):
-- `knowledge_bases` — id, user_id (FK), workspace_id (FK), name, description
+- `knowledge_bases` — id, user_id (FK), workspace_id (FK), name, description, visibility (`private`/`public`), published_at, cloned_from_knowledge_base_id (self-FK)
 - `files` — id, name, type, size, status, knowledge_base_id (FK)
 - `chunks` — id, file_id (FK), idx, text, embedding_text, document_title, section_title, meta jsonb, embedding vector(1536)
 - `conversations` — id, knowledge_base_id (FK), title, model
