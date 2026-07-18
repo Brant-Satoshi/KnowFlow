@@ -38,6 +38,9 @@
   ├─ /api/auth/*                     (register / login / logout / me，session cookie)
   ├─ /api/workspaces/*               ([id] / members / invites / join / leave)
   ├─ /api/knowledge-bases            (GET / POST / [id] GET/PUT/DELETE)
+  ├─ /api/knowledge-bases/public     (GET 公共目录，登录即可见)
+  ├─ /api/knowledge-bases/[id]/visibility  (PATCH 发布/取消发布，owner/admin)
+  ├─ /api/knowledge-bases/[id]/clone (POST 克隆公共库到指定 workspace，库内复制 chunks+向量)
   ├─ /api/files                      (GET 列表)
   ├─ /api/files/upload               (POST 上传 → Supabase Storage + DB)
   ├─ /api/files/[id]                 (GET / DELETE，DELETE 同时清 storage + chunks)
@@ -170,7 +173,8 @@ workspace_members (workspace_id FK, user_id FK, role, created_at)  -- role: owne
 workspace_invites (id uuid PK, workspace_id FK, role, token UNIQUE, created_by FK, expires_at, created_at)
 
 -- core（lib/db/schema/core.ts）
-knowledge_bases (id uuid PK, user_id FK, workspace_id FK, name, description, created_at, updated_at)
+knowledge_bases (id uuid PK, user_id FK, workspace_id FK, name, description, visibility, published_at, cloned_from_knowledge_base_id self-FK, created_at, updated_at)
+                -- visibility: private|public（CHECK 双约束：public ⟺ published_at 非空）；克隆谱系 ON DELETE SET NULL
 files           (id uuid PK, name, type, size, status, knowledge_base_id FK NOT NULL, created_at)
 chunks          (id text PK, file_id FK, idx, text, embedding_text, document_title, section_title, meta jsonb, embedding vector(1536))
 conversations   (id uuid PK, knowledge_base_id FK, title, model, created_at, updated_at)
@@ -187,6 +191,7 @@ INDEX chunks_embedding_hnsw    ON chunks USING hnsw (embedding vector_cosine_ops
 INDEX files_kb_idx             ON files(knowledge_base_id)
 INDEX kb_created_idx           ON knowledge_bases(created_at DESC)
 INDEX kb_user_idx / kb_workspace_idx ON knowledge_bases(user_id / workspace_id)
+INDEX kb_public_published_idx  ON knowledge_bases(published_at DESC) WHERE visibility = 'public'  -- 公共目录列表
 INDEX conversations_kb_idx     ON conversations(knowledge_base_id, updated_at DESC)
 INDEX messages_conv_created_idx ON messages(conversation_id, created_at)
 UNIQUE users_email_unique / workspace_invites_token_unique
