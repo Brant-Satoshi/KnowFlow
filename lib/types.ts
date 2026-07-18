@@ -69,13 +69,34 @@ export interface WorkspaceInvite {
 }
 
 // Knowledge Base
+export type KnowledgeBaseVisibility = 'private' | 'public';
+
 export interface KnowledgeBase {
   id: string;
+  workspaceId: string;
   name: string;
   description?: string;
+  visibility: KnowledgeBaseVisibility;
+  /** Set while public, cleared on unpublish; orders the public catalog. */
+  publishedAt: ISODateString | null;
+  /** Caller's role in the owning workspace. Present on the home list (gates the publish menu). */
+  role?: WorkspaceRole;
   createdAt: ISODateString;
   updatedAt: ISODateString;
   chunkCount?: number;
+}
+
+/** Entry in the public catalog (`GET /api/knowledge-bases/public`). */
+export interface PublicKnowledgeBase {
+  id: string;
+  name: string;
+  description?: string;
+  /** Publishing workspace's display name — never the owner's email. */
+  workspaceName: string;
+  /** Counts cover indexed files only — exactly what a clone copies. */
+  indexedFileCount: number;
+  chunkCount: number;
+  publishedAt: ISODateString;
 }
 
 // Files / RAG
