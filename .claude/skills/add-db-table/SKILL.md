@@ -23,5 +23,5 @@ Schema changes in this repo have exactly one source of truth: **handwritten SQL 
 ## Follow-ups
 
 - If the new data is reachable via API, every route touching it must go through a guard in `lib/authz/access.ts` (add a `require<X>Access` if the resource type is new). Cross-tenant → 404, anonymous → 401.
-- Update the schema section of `CLAUDE.md` (table list + count) and `Architecture.md` if the shape changed materially.
+- Update the schema description in `Architecture.md` if the shape changed materially.
 - Verify: `make migrate` against local Docker (or confirm SQL idempotency by reading it twice), then `pnpm build` for type errors.

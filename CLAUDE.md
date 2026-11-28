@@ -51,31 +51,9 @@ The same `RetrievalFilter` is accepted by `/api/rag/search` and `/api/eval/run`.
 
 **SSE event types**: `progress` (stages: searching → searched → reranking → reranked → generating) interleaved with `meta` → `token`+ → `done` | `error`; plus `title` when a conversation title is auto-generated. All carry `requestId`.
 
-**Database schema** (14 tables). Drizzle models live in `lib/db/schema/*.ts` (`core.ts`, `eval.ts`, `auth.ts`) for ORM type inference only; handwritten `db/migrations/0xx_*.sql` is the source of truth, applied via `make migrate` (local Docker) or `make migrate-supabase` (remote Postgres via `DATABASE_URL`); drizzle-kit does **not** generate migrations — see `drizzle.config.ts`.
+**Database schema**. Drizzle models live in `lib/db/schema/*.ts` (`core.ts`, `eval.ts`, `auth.ts`) for ORM type inference only; handwritten `db/migrations/0xx_*.sql` is the source of truth, applied via `make migrate` (local Docker) or `make migrate-supabase` (remote Postgres via `DATABASE_URL`); drizzle-kit does **not** generate migrations — see `drizzle.config.ts`. Schema changes go through the `add-db-table` skill.
 
-Auth (`schema/auth.ts`):
-- `users` — id, email, password_hash
-- `sessions` — id (token), user_id (FK), expires_at
-- `workspaces` — id, name, owner_id (FK)
-- `workspace_members` — workspace_id (FK), user_id (FK), role
-- `workspace_invites` — id, workspace_id (FK), role, token, created_by (FK), expires_at
-
-Core (`schema/core.ts`):
-- `knowledge_bases` — id, user_id (FK), workspace_id (FK), name, description
-- `files` — id, name, type, size, status, knowledge_base_id (FK)
-- `chunks` — id, file_id (FK), idx, text, embedding_text, document_title, section_title, meta jsonb, embedding vector(1536)
-- `conversations` — id, knowledge_base_id (FK), title, model
-- `messages` — id, conversation_id (FK), role, content, retrieved_chunks jsonb
-
-Eval (`schema/eval.ts`):
-- `eval_datasets` — id, name (unique), description, dataset_hash, revision, case_count
-- `eval_cases` — id, dataset_id (FK), case_key, question, expected_keywords, category, difficulty, target_file_names, target_chunk_substrings, expected_answer, notes, idx; unique (dataset_id, case_key)
-- `eval_runs` — id, knowledge_base_id (FK), dataset_id (FK, SET NULL on dataset delete), dataset_name, dataset_hash, mode, use_rerank, retrieval/citation hit rates, hit_at_k (answerable cases only; null when a dataset has none) / precision/ndcg/mrr (all cases, out-of-scope scored 0), recall_at_k (legacy mixed-case score, no longer written, never backfilled), LLM-judge metrics (avg_faithfulness, avg_answer_relevance), filter jsonb
-- `eval_run_items` — id, run_id (FK), case_key, passed, retrieval_hit, citation_hit, retrieved_chunks, faithfulness, answer_relevance
-
-HNSW index on `chunks.embedding` for fast cosine search.
-
-**Adding a table**: define it in `lib/db/schema/*.ts`, handwrite `db/migrations/0xx_*.sql`, add that file to both the `migrate` and `migrate-supabase` targets in `Makefile`, then add a query module in `lib/db/`.
+`eval_runs` metric semantics the columns don't show: `hit_at_k` covers answerable cases only (null when a dataset has none); precision/ndcg/mrr score all cases with out-of-scope scored 0; `recall_at_k` is a legacy mixed-case score — no longer written, never backfilled.
 
 **External services**
 - LLM: OpenRouter (`OPENROUTER_API_KEY`). Model catalog is in `lib/llm/catalog.ts` — UI lets users pick per conversation; selected id is persisted on `conversations.model`. Default is the first catalog entry.
@@ -83,7 +61,7 @@ HNSW index on `chunks.embedding` for fast cosine search.
 - Reranking: OpenRouter (`OPENROUTER_API_KEY`) — model `cohere/rerank-v3.5`. Disabled by `RERANK_ENABLED=false`.
 - File storage: Supabase Storage (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`) — client in `lib/db/supabase.ts`, helpers in `lib/db/storage.ts`, bucket `files`.
 
-**Python service** (`services/api/`, conventions in ADR-013): a FastAPI rewrite of the core backend that runs on its own via `pnpm dev:api` (`127.0.0.1:8000`), or in Docker via `make api-docker` (`services/api/Dockerfile`; secrets come from `.env.local` at run time, and a localhost `DATABASE_URL` is rewritten to `host.docker.internal`). Next.js does not call it. It reads the same database and `rag_session` cookie and returns the same `{ requestId, ok, data?, error? }` envelope. Routes: `/api/health`, `/api/auth/me|login|logout`, `GET /api/knowledge-bases/{id}`, `POST /api/rag/search` (vector only, optional `rerank: true`), and the Python-only `POST /api/chat/agent`. The agent endpoint is a non-streaming tool-calling loop (`agent.py`; the model call is in `chat.py`, `deepseek/deepseek-chat-v3.1`): the model writes the search queries, and the knowledge base is bound server-side. `tool_choice` is `required` until a search has run, and the 4th and last model call is `none`. There is a 30s hard deadline. If every search is empty, the program refuses (`refusal: "empty"`). History is the conversation's latest 8 messages and is read-only. `data` is `{answer, citations, refusal, completed, stopReason, steps}`, and an unfinished run is 200 with `completed: false`. Tests: pytest in `services/api/`; DB tests need a localhost `DATABASE_URL`.
+**Python service** (`services/api/`, conventions in ADR-013): a standalone FastAPI rewrite of the core backend, run via `pnpm dev:api` (`127.0.0.1:8000`). Next.js does not call it. Routes, agent-loop rules and tests: `services/api/CLAUDE.md`.
 
 ## Key Patterns
 
