@@ -61,6 +61,15 @@ CLAUDE.local.md
 
 # personal learning notebooks
 /learning/
+/lessons/
+/reference/
+/assets/
+/docs/research/
+/MISSION.md
+/RESOURCES.md
+
+# curl session cookie jars
+cookies.txt
 
 # drizzle-kit scratch output (handwritten SQL in db/migrations is the source of truth)
 /drizzle
