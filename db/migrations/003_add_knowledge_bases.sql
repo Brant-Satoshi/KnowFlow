@@ -15,7 +15,7 @@ ADD COLUMN IF NOT EXISTS knowledge_base_id uuid REFERENCES knowledge_bases(id) O
 
 -- 3. 确保存在默认知识库，并迁移历史文件
 -- 只在确有未归属文件时才建默认 KB：重跑时 010 已删掉无主默认 KB 并把
--- knowledge_bases.user_id/workspace_id 设为 NOT NULL，无条件插入会让 003 失败（DB-01）。
+-- knowledge_bases.user_id/workspace_id 设为 NOT NULL，无条件插入会让重跑在 003 失败。
 DO $$
 DECLARE
   default_kb_id uuid;

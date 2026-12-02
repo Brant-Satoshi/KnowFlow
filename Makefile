@@ -66,8 +66,9 @@ migrate:
 		< db/migrations/017_add_eval_hit_at_k.sql
 
 # Apply all migrations to DATABASE_URL (Supabase / any remote Postgres) via the
-# local psql client instead of `docker exec`. Migrations are idempotent
-# (IF NOT EXISTS), so this is safe to re-run; ON_ERROR_STOP halts on real errors.
+# local psql client instead of `docker exec`. There is no applied-version table:
+# every run (here and in `migrate`) replays all files, so each migration must stay
+# idempotent (IF NOT EXISTS, guarded DO blocks); ON_ERROR_STOP halts on the first error.
 migrate-supabase:
 	@test -n "$(DATABASE_URL)" || { echo "DATABASE_URL is not set (looked in env and .env.local)"; exit 1; }
 	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f db/migrations/001_init.sql
