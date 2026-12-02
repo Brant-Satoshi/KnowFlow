@@ -1,31 +1,44 @@
 ---
 name: ship-check
-description: Final pre-commit/pre-PR verification pass for any KnowFlow change. Use before declaring any non-trivial task done — runs the build/lint gates, the convention audits, and the streaming race-case checklist that have each caught real regressions in this repo.
+description: Final pre-commit/pre-PR verification for any non-trivial KnowFlow change (TS app or Python service). Runs the gates that match what changed, plus the API, access-control, UI and streaming checks that have each caught real regressions here.
 ---
 
 # Ship check
 
-Run this before committing/pushing any non-trivial change. Every item exists because skipping it once produced a real fix-commit.
+Review the requested diff, including relevant uncommitted files. Pick checks by what changed; reuse results already obtained on the current revision. Every section exists because skipping it once produced a fix-commit.
 
-## Gates (must pass)
+## Gates (by what changed)
 
-1. `pnpm build` — the type-check. There is **no unit test runner**; build is the safety net.
-2. `pnpm lint`
-3. If routes/pages changed and the environment allows: `pnpm test:e2e` (Playwright). If tests reference selectors you renamed, update the tests in the same change.
+- **TS app** (`app/`, `lib/`, `components/`): `pnpm build` (type-check), `pnpm lint`, and the relevant `node:test` files via `pnpm test:unit` or `node --import tsx --test <file>`.
+- **User flows / routes / pages**: relevant `pnpm test:e2e` specs when the environment allows (dev server running). Update selectors you renamed in the same change.
+- **Python service** (`services/api/`): `.venv/bin/python -m pytest` from `services/api/`; DB tests need a localhost `DATABASE_URL`.
+- **Migrations**: apply twice on the local DB (`make migrate`); reading SQL alone does not prove re-runnability — say so if you couldn't execute it.
+- **Retrieval or answer quality**: covered by `rag-eval-loop`, not by these gates.
+- **Docs/instructions only**: check accuracy and links; no build needed.
 
-## Diff audits
+## Conditional checks
 
-4. Run the `ui-conventions-audit` skill if any `.tsx` changed (i18n both languages, cursor-pointer, semantic tokens, shadcn-only).
-5. API surface: every touched route still returns the `{ requestId, ok, data?, error? }` envelope and goes through `withAuth` + an authz guard.
-6. Dead code: if you replaced or removed a feature, delete its translation keys, unused state, and unused helpers *now* (past cleanups: `deleteLoading` keys, `deletingIds`, dead `answerable` flag).
-7. Scope: no new top-level routes, no new npm deps, no schema/envelope changes beyond what was asked.
+**API routes** (TS `app/api/**`, or Python routes per ADR-013)
+- Authenticated business routes use `withAuth` (`lib/api/route.ts`); UUID params go through `parseUuidParam`; body validators come from `lib/validation.ts`.
+- Responses use `success` / `error` from `lib/api/response.ts` — `{ requestId, ok, data?, error? }`. SSE handlers keep their event protocol and check access before streaming.
+- Queries live in `lib/db/`, not in handlers.
 
-## Behavior spot-checks (when the area was touched)
+**Access control** (any route or query touching KB-scoped data)
+- A new resource has a tenancy anchor (FK chain to knowledge base → workspace) and a guard in `lib/authz/access.ts`.
+- Cross-workspace request → 404 with no data; anonymous → 401; insufficient role → 403.
 
-- **Chat streaming**: stop mid-stream keeps the partial answer (no "[Stopped]" suffix); starting a new chat doesn't abort itself; regenerate works; SSE `progress → meta → token+ → done` ordering intact.
-- **Tenancy**: hit a touched endpoint with a user from another workspace → must be 404, not 403/500/data.
-- **Both themes + both languages**: flip dark/light and en/zh once on changed screens.
+**UI** (any `.tsx` changed)
+- Every user-visible string, including `aria-label` / `placeholder` / `title` / `alt` / toasts, comes from `lib/i18n/translations.ts`, with keys in **both** `en` and `zh`. Sub-components get `t` as a typed prop. Remove keys the diff made unused.
+- `cursor-pointer` on every interactive host element (grep the diff for `onClick`).
+- Semantic tokens only (`bg-background`, `text-muted-foreground`, …) — no raw palette classes; look at changed screens in light and dark, en and zh.
+- shadcn/ui from `components/ui/` + lucide icons only.
+
+**Chat streaming**
+- Stop mid-stream keeps the partial answer with no "[Stopped]" suffix; starting a new chat during a stream doesn't abort the new one; regenerate works; `progress → meta → token+ → done` ordering intact.
+
+**Scope**
+- No new top-level routes, no new npm/pip dependencies, no schema or envelope changes beyond what was asked. Dead code the change created (state, helpers, translation keys) is removed now.
 
 ## Report honestly
 
-State what was run and what wasn't (e.g. "e2e skipped: no DB in this environment"). A skipped check is a line in the summary, not a silent omission.
+List checks run, failures, and checks skipped with the reason ("e2e skipped: no dev server"). Fix regressions the task introduced; flag pre-existing failures separately. This check does not authorize committing, pushing, or deploying.
