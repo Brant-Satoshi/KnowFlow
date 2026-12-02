@@ -67,6 +67,24 @@ BEGIN
   -- The 'Default Knowledge Base' seeded by 003 has no owner. Under per-workspace
   -- ownership there is no global default, so drop it if it is still unclaimed
   -- (e.g. a fresh DB with no users). Owned knowledge bases are untouched.
+  -- Deleting it cascades to its files, conversations and eval runs, so only an
+  -- empty one may go. A pre-auth DB with data but no users has no owner to
+  -- assign it to: stop instead of silently dropping that data.
+  IF EXISTS (
+    SELECT 1
+    FROM public.knowledge_bases kb
+    WHERE kb.name = 'Default Knowledge Base'
+      AND (kb.user_id IS NULL OR kb.workspace_id IS NULL)
+      AND (
+        EXISTS (SELECT 1 FROM public.files f WHERE f.knowledge_base_id = kb.id)
+        OR EXISTS (SELECT 1 FROM public.conversations c WHERE c.knowledge_base_id = kb.id)
+        OR EXISTS (SELECT 1 FROM public.eval_runs r WHERE r.knowledge_base_id = kb.id)
+      )
+  ) THEN
+    RAISE EXCEPTION 'Unowned ''Default Knowledge Base'' still holds files, conversations or eval runs, but there are no users to assign it to'
+      USING HINT = 'Register a user (or insert one into public.users), then re-run the migrations; 010 will assign the knowledge base to the earliest user.';
+  END IF;
+
   DELETE FROM public.knowledge_bases
   WHERE name = 'Default Knowledge Base'
     AND (user_id IS NULL OR workspace_id IS NULL);
