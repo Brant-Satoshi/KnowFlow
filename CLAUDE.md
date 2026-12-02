@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Skills
 
-Reusable workflows live in `.claude/skills/` — use them instead of improvising: `add-db-table` (schema changes), `new-api-route`, `feature-slice` (full-stack features), `ui-conventions-audit` (i18n/token/cursor audit before finishing UI work), `rag-eval-loop` (retrieval changes need before/after eval), `sync-docs`, `write-adr`, `ship-check` (pre-commit gate). Prompt templates: `docs/claude/WORKFLOW_TEMPLATES.md`; usage retrospective: `docs/claude/USAGE_GUIDE.md`; system instructions for Opus: `docs/claude/OPUS_SYSTEM_PROMPT.md`.
+Work enters by type (feature → grill, bug → diagnosing-bugs, refactor → improve-codebase-architecture; trivial edits skip the flow), passes a human decision gate, then spec → implement + tdd → code-review + ship-check → human review → CI → merge. The full flow and who decides at each step: `docs/claude/WORKFLOW.md`. Project skills live in `.claude/skills/` (`.agents/skills` is a symlink to it): `ship-check` (pre-commit gate, including API / access-control / UI / streaming checks), `rag-eval-loop` (retrieval or answer-quality changes need a before/after eval), `add-db-table` (schema changes), `write-adr`, `sync-docs`. For design decisions, ask the user for their choice and reasoning before offering yours.
 
 ## Commands
 

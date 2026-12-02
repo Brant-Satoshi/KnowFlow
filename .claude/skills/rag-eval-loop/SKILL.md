@@ -1,30 +1,29 @@
 ---
 name: rag-eval-loop
-description: Change the RAG retrieval pipeline (recall, rerank, filters, chunking, embeddings, prompt) with a measured before/after. Use for any change to lib/rag/*, lib/llm/chat.ts prompt building, or retrieval params — retrieval quality claims must be backed by the built-in eval, not vibes.
+description: Back any KnowFlow change that affects retrieval or answer quality (recall, rerank, refusal gate, filters, chunking, embeddings, prompt) with a same-conditions before/after eval. Excludes behavior-preserving refactors.
 ---
 
-# RAG change + eval loop
+# RAG changes with evidence
 
-Retrieval changes are easy to make and hard to judge by eye. This repo has a built-in eval harness precisely so that "feels better" never justifies a pipeline change.
+"Feels better" never justifies a pipeline change. Measure.
 
 ## Where things live
 
-- Retrieval stages: `lib/rag/retrieve.ts` — `recallChunks` (embed query → pgvector top-20, `maxDistance` 1.0 = no cutoff in practice, optional `RetrievalFilter`) then `selectFinalChunks` (Cohere rerank topN 8 → top-5). **Shared by chat and the eval runner** — change it once here, both paths move.
-- All tunable params: the exported `RETRIEVAL` config in `lib/rag/retrieve.ts`. Change numbers there, not inline.
-- Prompt assembly: `buildPrompt` in `lib/llm/chat.ts`.
-- Chunking/embedding: `lib/rag/chunks.ts`, `lib/rag/embeddings.ts`; re-embedding script: `scripts/reembed.ts` (needed if you change embedding text construction — contextual embeddings live in `embedding_text`).
-- Eval runner: `lib/eval/runner.ts`, driven from the `/eval` page or `POST /api/eval/run` (accepts the same `RetrievalFilter`).
+- Chat and eval share `recallChunks` and `selectFinalChunks` in `lib/rag/retrieve.ts`; every knob belongs in its exported `RETRIEVAL` config.
+- Refusal gate: `lib/rag/refusal-gate.ts`; prompt building: `lib/llm/chat.ts`; chunking and embeddings in `lib/rag/`.
+- Eval runner: `lib/eval/runner.ts`, via the `/eval` page or `POST /api/eval/run`. Scripts: `pnpm eval:hybrid-ab` (vector vs hybrid), `pnpm eval:refusal` (rerank-score floor calibration).
 
 ## Procedure
 
-1. **Baseline first.** Run the eval on the target dataset/KB *before* touching anything. Record: retrieval hit rate, citation hit rate, recall, precision, nDCG, MRR (and faithfulness/answer-relevance if judging). Use `mode` and `use_rerank` to isolate the stage you're changing.
-2. Make the change. If it touches recall or rerank, keep it inside `recallChunks`/`selectFinalChunks` so chat and eval stay in lockstep; if it's a knob, put it in `RETRIEVAL`.
-3. If embedding text changed, re-embed affected KBs with `scripts/reembed.ts` before re-running eval — otherwise you're measuring stale vectors.
-4. **Re-run the same eval** (same dataset, same filter, same rerank setting). Compare metric by metric.
-5. Report the delta table in the final summary. A regression on nDCG/MRR is a finding to surface, not something to bury under "answers look good".
+1. **Baseline first**, before touching code: same corpus, dataset, filter, model and rerank setting you will use after.
+2. Make the change, varying only the intended factor.
+3. If chunking or embedding text changed, re-embed the affected KB (`scripts/reembed.ts` — check its scope first) before re-running, or you're measuring stale vectors.
+4. Re-run under identical conditions and report a metric-by-metric delta table. Regressions are findings, not footnotes. If data or service access is unavailable, say quality is unmeasured.
 
-## Cautions
+## Pitfalls already paid for
 
-- Rerank can be disabled via `RERANK_ENABLED=false` — verify graceful degradation to pure vector ordering still works after your change.
-- Vectors are fixed at 1536 dims (DB column type). Changing embedding model/dimensions is a schema-level decision — stop and ask.
-- Hybrid retrieval (pg_trgm keyword leg + RRF fusion) is landed but gated off by `HYBRID_SEARCH_ENABLED` — the eval found it neutral-to-negative on the current dataset (ADR-010). Don't flip the default on without re-running the vector-vs-hybrid comparison (`RunCuratedEvalOpts.retrievalMode`) on the target dataset. Don't add new retrieval dependencies unilaterally.
+- Run each dataset on a KB holding **only its own fixture**: a bilingual KB lets one language's document answer the other language's negatives.
+- `out_of_scope` cases must be checked against the full fixture text before trusting them.
+- Hybrid recall stays gated by `HYBRID_SEARCH_ENABLED` (ADR-010); `RETRIEVAL.minRerankScore` stays 0 (ADR-011); `maxDistance` is 1.0 because no distance threshold separates subject-less answerable questions from off-topic ones. Changing any of these needs a fresh same-corpus comparison.
+- Keep the `RERANK_ENABLED=false` fallback working. Embeddings are fixed at 1536 dims; a model/dimension change is a schema decision — stop and ask.
+- Eval and re-embedding call paid services and write data; use only the authorized KB/dataset.

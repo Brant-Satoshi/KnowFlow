@@ -1,52 +1,21 @@
 ---
 name: write-adr
-description: Record an architecture decision as an ADR in docs/adr/ (Chinese primary + English copy in docs/adr/en/). Use when a change locks in something hard to reverse — new external service, storage/auth/tenancy model, protocol choice, or when deliberately rejecting an approach so it isn't re-proposed later.
+description: Record a durable KnowFlow architecture decision, or supersede an existing ADR, in Chinese (docs/adr/) and English (docs/adr/en/). Use when a choice is expensive to reverse or an approach is deliberately rejected so it isn't re-proposed.
 ---
 
-# Write an ADR
+# Architecture decisions
 
-ADRs exist so that rejected approaches stay rejected. If you just spent effort deciding *against* something (an ORM feature, a library, an architecture), that's exactly what to record — future sessions will otherwise re-propose it.
-
-## When
-
-- The decision is expensive to reverse (storage, auth, tenancy, wire protocol, external service).
-- An approach was tried and abandoned (record it as the rejected alternative, with the real reason).
-- A constraint looks arbitrary without context (e.g. "no email infra", "zero-setup runnable") and needs a durable home.
-
-## Format (follow ADR-001 exactly)
-
-```
-# ADR-NNN：<决策标题>
-
-## 状态
-已接受 | 已废弃（被 ADR-MMM 取代）
-
-## 背景
-<问题与约束 —— 为什么现在必须决定>
-
-## 决策
-<选了什么，如何落地，指向具体文件/迁移>
-
-## 备选方案
-### <方案 A>
-优点：/ 缺点：
-
-## 取舍
-优点：+ ...
-缺点：− ...
-
-## 影响
-<对后续工作的约束>
-```
+ADRs exist so rejected approaches stay rejected. A routine implementation choice or a discarded experiment does not automatically need one.
 
 ## Steps
 
-1. Next number: `ls docs/adr/` → `NNN.slug.md`.
-2. Write the Chinese version in `docs/adr/`, then an English copy at `docs/adr/en/NNN.slug.md` (same structure; both are maintained).
-3. Add a row to the table in `docs/adr/README.md` (decision + key trade-off) — and `docs/adr/en/README.md`.
-4. Reference concrete artifacts: file paths, migration numbers, env vars. An ADR that names no files goes stale invisibly.
-5. Commit as `docs(adr): record <decision>`.
+1. Next number: `ls docs/adr/` → `NNN.slug.md`. Chinese primary in `docs/adr/`, English copy at `docs/adr/en/NNN.slug.md`.
+2. Follow the existing structure: 状态 / 背景 / 决策 / 备选方案 / 取舍 / 影响 (English: Status / Context / Decision / Alternatives / Trade-offs / Consequences).
+3. Add a row to both `docs/adr/README.md` and `docs/adr/en/README.md`.
+4. When replacing a decision, link the successor and update the old ADR's status in both languages. Mark an unaccepted proposal as such.
 
 ## Quality bar
 
-The **备选方案/alternatives** section is the point — state the strongest version of each rejected option and the specific reason it lost *in this repo's constraints* (see ADR-004: drizzle-kit lost because of pgvector/HNSW/partial-index DDL, not because it's bad).
+- **Alternatives are the point**: state the strongest version of each rejected option and the specific reason it lost under *this repo's* constraints (ADR-004: drizzle-kit lost to pgvector/HNSW/partial-index DDL, not because it's bad).
+- Cite evidence — eval numbers, file paths, migration numbers, env vars. An ADR that names no artifacts goes stale invisibly.
+- The reasoning should be the user's: if it came out of `/grill-with-docs`, record what they decided and why, not a neutral survey of options.
