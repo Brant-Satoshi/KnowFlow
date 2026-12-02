@@ -17,52 +17,52 @@ DATABASE_URL ?= $(shell grep -E '^DATABASE_URL=' .env.local 2>/dev/null | head -
 
 migrate:
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/001_init.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/002_add_meta_and_nullable_embedding.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/003_add_knowledge_bases.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/004_add_conversations.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/005_add_conversation_model.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/006_add_eval.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/007_add_auth.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/008_add_chunk_context.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/009_add_eval_judge_metrics.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/010_add_workspaces.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/011_add_workspace_invites.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/012_add_eval_run_filter.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/013_add_trgm_keyword_search.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/014_managed_eval_datasets.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/015_add_eval_dataset_revision.sql
 	docker exec -i $(CONTAINER) \
-		psql -U $(USER) -d $(DB) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/017_add_eval_hit_at_k.sql
 
 # Apply all migrations to DATABASE_URL (Supabase / any remote Postgres) via the
