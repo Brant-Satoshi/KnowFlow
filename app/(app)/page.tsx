@@ -494,7 +494,7 @@ export default function HomePage() {
   return (
     <>
       {/* ── Main ───────────────────────────────────────────────────── */}
-      <main className="min-w-0 max-w-310 px-4 py-6 sm:px-6 md:py-10 lg:px-8">
+      <main className="mx-auto w-full min-w-0 max-w-310 px-4 py-6 sm:px-6 md:py-10 lg:px-8 2xl:max-w-400 2xl:px-12">
         {/* Inline editorial search */}
         <div className="mb-9">
           <div className="flex items-center gap-3 border-b border-border pb-3">

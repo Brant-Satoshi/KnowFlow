@@ -167,7 +167,7 @@ export function InspectorTab({
   // No run loaded yet: prompt to pick one if any exist, else the run-eval hint.
   if (!result) {
     return (
-      <div className="flex flex-col gap-4 max-w-295">
+      <div className="flex flex-col gap-4">
         {history.length > 0 && (
           <RunPicker history={history} currentRunId={currentRunId} onSelectRun={onSelectRun} language={language} evalT={evalT} />
         )}
@@ -198,7 +198,7 @@ export function InspectorTab({
   );
 
   return (
-    <div className="flex flex-col gap-4 max-w-295">
+    <div className="flex flex-col gap-4">
       {history.length > 0 && (
         <RunPicker history={history} currentRunId={currentRunId} onSelectRun={onSelectRun} language={language} evalT={evalT} />
       )}
