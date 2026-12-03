@@ -90,6 +90,71 @@ test.describe("Chat — ask question (real services)", () => {
     console.log(`[smoke] retrieved citations rendered: ${citationCount}`)
   })
 
+  test("a finished turn titles the conversation and survives a reload", async ({ page }) => {
+    // The default "Auto" model routes to free models whose time-to-first-token
+    // varies from seconds to over a minute.
+    test.setTimeout(300_000)
+
+    await page.goto(`/knowledge-bases/${kbId}/chat`)
+    await page.locator("#panel-file-upload").setInputFiles(TXT_FIXTURE)
+    await page.getByRole("textbox").fill("Who is the lead researcher of the Olympus Initiative?")
+    const sendBtn = page.getByRole("button", { name: "Send", exact: true })
+    await expect(sendBtn).toBeEnabled({ timeout: 120_000 })
+    await sendBtn.click()
+
+    // The turn completes: the timeline settles on "Thought for …".
+    await expect(page.getByText(/^Thought for/)).toBeVisible({ timeout: 150_000 })
+    const assistantMessage = page.locator('[data-testid="assistant-message"]').first()
+    const answer = ((await assistantMessage.textContent()) ?? "").trim()
+    expect(answer.length).toBeGreaterThan(0)
+    const citationCount = await page.locator('[data-testid="citation"]').count()
+
+    // First turn: the generated title reaches the sidebar without a reload.
+    await expect(page.locator('[title="New chat"]')).toHaveCount(0, { timeout: 15_000 })
+
+    // After a reload the stored turn is rebuilt with the same text and sources.
+    await page.reload()
+    await expect(assistantMessage).toHaveText(answer, { timeout: 15_000 })
+    await expect(page.locator('[data-testid="citation"]')).toHaveCount(citationCount)
+  })
+
+  test("stopping keeps the partial answer, and it is saved", async ({ page, request }) => {
+    test.setTimeout(300_000)
+
+    await page.goto(`/knowledge-bases/${kbId}/chat`)
+    await page.locator("#panel-file-upload").setInputFiles(TXT_FIXTURE)
+    await page
+      .getByRole("textbox")
+      .fill("Describe everything the document says about the Olympus Initiative, in great detail, section by section.")
+    const sendBtn = page.getByRole("button", { name: "Send", exact: true })
+    await expect(sendBtn).toBeEnabled({ timeout: 120_000 })
+    await sendBtn.click()
+
+    const assistantMessage = page.locator('[data-testid="assistant-message"]').first()
+    await expect
+      .poll(async () => ((await assistantMessage.textContent()) ?? "").trim().length, { timeout: 150_000 })
+      .toBeGreaterThan(20)
+    await page.getByRole("button", { name: "Stop", exact: true }).click()
+
+    await expect(page.getByText("Stopped", { exact: true })).toBeVisible()
+    const partial = ((await assistantMessage.textContent()) ?? "").trim()
+    expect(partial.length).toBeGreaterThan(0)
+
+    // The server saves whatever had streamed before the stop.
+    const conversationId = new URL(page.url()).searchParams.get("chatid")
+    expect(conversationId).toBeTruthy()
+    await expect
+      .poll(
+        async () => {
+          const res = await request.get(`/api/conversations/${conversationId}`)
+          const messages = (await res.json()).data.conversation.messages as Array<{ role: string; content: string }>
+          return messages.find((m) => m.role === "assistant")?.content.length ?? 0
+        },
+        { timeout: 30_000 },
+      )
+      .toBeGreaterThan(0)
+  })
+
   test("send button stays disabled before any file is indexed", async ({ page }) => {
     await page.goto(`/knowledge-bases/${kbId}/chat`)
 

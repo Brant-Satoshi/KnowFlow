@@ -145,7 +145,7 @@ API 接口在 `app/api/` 下（auth、workspaces、knowledge bases、files、con
 4. 再切前 5 作为证据包
 5. 构造带引用约束的 prompt，流式返回 token（`lib/llm/chat.ts`）
 
-SSE 事件顺序：`progress*` → `meta` → `progress` → `token*` → `done`（或 `error`）；会话标题自动生成时额外推送 `title` 事件。每个事件都带 `requestId`。
+响应是 AI SDK 的 UI Message Stream（[ADR-014](./docs/adr/014.ai-sdk-ui-message-stream.md)）：`start`（助手消息 id + `requestId`）→ `data-progress*` → `data-citations`（检索到内容时）→ `text-delta*` → `finish`（或带错误码的 `error`）；会话标题自动生成时额外推送 `data-title`。客户端用 `useChat` 消费。
 
 hybrid 仍是默认关闭的实验功能：可复现的 `olympus-zh` A/B 显示命中率与 Hit@5（旧口径） 都没有提升；原始排序指标有升有降，生产 rerank 后质量基本持平，而本轮平均延迟增加 11.7%、p50 增加 18.7%。详见[实测 A/B 报告](./docs/evals/hybrid-ab-2026-07-10.md)与 [ADR-010](./docs/adr/010.hybrid-search-rrf-gated.md)。
 

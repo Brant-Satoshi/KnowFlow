@@ -20,7 +20,7 @@ Review the requested diff, including relevant uncommitted files. Pick checks by 
 
 **API routes** (TS `app/api/**`, or Python routes per ADR-013)
 - Authenticated business routes use `withAuth` (`lib/api/route.ts`); UUID params go through `parseUuidParam`; body validators come from `lib/validation.ts`.
-- Responses use `success` / `error` from `lib/api/response.ts` — `{ requestId, ok, data?, error? }`. SSE handlers keep their event protocol and check access before streaming.
+- Responses use `success` / `error` from `lib/api/response.ts` — `{ requestId, ok, data?, error? }`. Streaming handlers keep their stream protocol (the chat route's UI Message Stream, ADR-014) and check access before streaming.
 - Queries live in `lib/db/`, not in handlers.
 
 **Access control** (any route or query touching KB-scoped data)
@@ -34,7 +34,7 @@ Review the requested diff, including relevant uncommitted files. Pick checks by 
 - shadcn/ui from `components/ui/` + lucide icons only.
 
 **Chat streaming**
-- Stop mid-stream keeps the partial answer with no "[Stopped]" suffix; starting a new chat during a stream doesn't abort the new one; regenerate works; `progress → meta → token+ → done` ordering intact.
+- Stop mid-stream keeps the partial answer with no "[Stopped]" suffix; starting a new chat during a stream doesn't abort the new one; regenerate works; `start` first, `finish` last and only after the turn is persisted (ADR-014).
 
 **Scope**
 - No new top-level routes, no new npm/pip dependencies, no schema or envelope changes beyond what was asked. Dead code the change created (state, helpers, translation keys) is removed now.

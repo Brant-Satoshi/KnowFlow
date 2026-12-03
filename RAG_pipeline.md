@@ -29,7 +29,7 @@ flowchart TD
     S --> R["selectFinalChunks() / rerank"]
     R --> P["buildPrompt()"]
     P --> L["streamLlmAnswer()"]
-    L --> O["SSE token stream"]
+    L --> O["UI Message Stream（text-delta）"]
     L --> M["appendMessage()"]
   end
 
@@ -196,11 +196,11 @@ await streamLlmAnswer(send, prompt, request.signal, requestId, {
 聊天接口会先处理：
 
 1. 用户鉴权：`requireUser()`。
-2. body 解析和 `requestId` 校验。
+2. body 解析；`requestId` 由服务端生成，同时用作助手消息 id。
 3. `message`、`conversationId`、`knowledgeBaseId` UUID 校验。
 4. 确认 conversation 存在，并且属于指定知识库。
 5. 读取最近 8 条历史消息作为 LLM chat history。
-6. 先持久化用户消息，再开始 SSE 输出。
+6. 先持久化用户消息（regenerate 时改为保留 `userMessageId` 那条、删掉其后的消息），再开始流式输出。
 
 如果会话仍是默认标题，会异步生成标题，不阻塞主 RAG 流程。
 
@@ -349,11 +349,10 @@ context 格式：
 3. `OPENROUTER_CHAT_MODEL`。
 4. catalog 默认模型。
 
-流式响应中的每个 text delta 会继续转发给浏览器：
+流式响应中的每个 text delta 会继续转发给浏览器（UI Message Stream，ADR-014）：
 
 ```text
-event: token
-data: {"delta":"..."}
+data: {"type":"text-delta","id":"text-1","delta":"..."}
 ```
 
 ### 4.8 结果持久化
@@ -376,39 +375,33 @@ await touchConversation(conversationId);
 
 ---
 
-## 5. SSE 事件顺序
+## 5. 流式事件顺序
 
-聊天接口返回 `text/event-stream`，典型顺序：
-
-```text
-progress { requestId, stage: "searching" }
-progress { requestId, stage: "searched", recalledCount }
-progress { requestId, stage: "reranking" }
-progress { requestId, stage: "reranked", finalCount, rerankSkipped }
-meta     { requestId, retrievedChunks }
-progress { requestId, stage: "generating" }
-token    { delta }
-token    { delta }
-done     { requestId }
-```
-
-如果 rerank 被跳过，`reranking` 事件不会发送，但仍会发送：
+聊天接口返回 AI SDK UI Message Stream（`text/event-stream`，ADR-014），典型顺序：
 
 ```text
-progress { requestId, stage: "reranked", finalCount, rerankSkipped: true }
+start            { messageId, messageMetadata: { requestId, conversationId, model } }
+data-progress    { stage: "searching" }
+data-progress    { stage: "searched", recalledCount }
+data-progress    { stage: "reranking" }                     ← 仅当召回 > 1
+data-progress    { stage: "reranked", finalCount, rerankSkipped }
+data-citations   [RetrievedChunk, ...]                       ← 随消息保留；仅当检索到片段
+data-progress    { stage: "generating" }
+text-start / text-delta { delta } × N / text-end
+finish                                                       ← 入库之后
 ```
 
-异常时发送：
+每个 `data-progress` 都是 transient，并带上助手消息 id `messageId`。
 
-```text
-error { requestId, message }
-```
+如果 rerank 被跳过，`reranking` 不会发送，但仍会发送 `reranked`（`rerankSkipped: true`）。
 
-新会话首问时，标题异步生成完成后还会插入一条（时机不定）：
+拒答闸门触发时额外发送 `message-metadata { refusal }`，拒答句子作为唯一一个 `text-delta`；空召回拒答时没有 `data-citations`。
 
-```text
-title { requestId, conversationId, title }
-```
+异常时发送 `error { errorText: ChatErrorCode }`，代替后续部分。
+
+新会话首问时，标题生成后在 `finish` 之前插入 `data-title { conversationId, title }`（transient）。
+
+每 15 秒插入一行 `: keepalive` 注释，防止代理掐断空闲连接。
 
 ---
 
@@ -561,9 +554,9 @@ pnpm eval:hybrid-ab -- --knowledge-base-id=<uuid> --dataset-id=<uuid> --rerank=o
 | --- | --- |
 | 文件解析 | 文件状态更新为 `failed`，接口返回 `{ requestId, ok: false, error }` |
 | embedding | 直接报错，避免维度错误或空向量进入检索 |
-| vector search | 抛错并发送 SSE `error` |
+| vector search | 抛错并在流里发送 `error`（`errorText` = 错误码） |
 | rerank | 记录错误，回退到 recall 原顺序 |
-| LLM 请求 | 发送 SSE `error`，不写入空助手消息 |
+| LLM 请求 | 在流里发送 `error`，不写入空助手消息 |
 | assistant 持久化 | 记录 `onComplete` 错误，不影响已经发送到前端的 token |
 
 ---
@@ -593,4 +586,4 @@ type RunRagPipelineResult = {
 };
 ```
 
-这样 route handler 只负责鉴权、请求校验、SSE 事件和消息持久化；RAG 召回、rerank、prompt 构造则集中在一个可测试的模块中。
+这样 route handler 只负责鉴权、请求校验、流式输出和消息持久化；RAG 召回、rerank、prompt 构造则集中在一个可测试的模块中。
