@@ -272,23 +272,25 @@ interface RetrievedChunk {
 7. onComplete → 落库 messages 行（含 retrievedChunks 快照）
 ```
 
-**SSE 事件契约**（每个 event 都带 `requestId`）：
+**流式协议**：AI SDK UI Message Stream（ADR-014），路由里一层适配把管线的 `send(event, data)` 翻译成下列块；客户端是 `lib/hooks/use-chat-stream.ts` 里的 `useChat`。
 
-| event      | payload 关键字段 | 时机 |
-| ---------- | --- | --- |
-| `progress` | `stage: 'searching' \| 'searched' \| 'reranking' \| 'reranked' \| 'generating'`，附 `recalledCount` / `finalCount` / `rerankSkipped` | 阶段切换 |
-| `meta`     | `retrievedChunks: RetrievedChunk[]` | 生成开始前 |
-| `token`    | `delta: string` | 每个 token（按 `/\s+/` 切片 + 10ms 节流） |
-| `done`     | `requestId` | 正常结束 |
-| `error`    | `message` 或 `{ status, error }` | 任一阶段抛错 |
-| `title`    | `conversationId, title` | 新会话首问时异步生成标题后推送 |
+| 块 | payload 关键字段 | 时机 |
+| --- | --- | --- |
+| `start` | `messageId`（服务端生成，= `requestId` = 入库的助手消息 id）、`messageMetadata { requestId, conversationId, model }` | 最先 |
+| `data-progress` | `stage: 'searching' \| 'searched' \| 'reranking' \| 'reranked' \| 'generating'`，附 `messageId` / `recalledCount` / `finalCount` / `rerankSkipped`；transient | 阶段切换 |
+| `message-metadata` | `{ refusal: 'empty' \| 'low_score' }` | 仅拒答闸门触发时 |
+| `data-citations` | `RetrievedChunk[]`，随消息保留 | 生成开始前 |
+| `text-delta` | `delta: string`（上游 delta 原样转发） | 每个增量 |
+| `data-title` | `conversationId, title`；transient | 新会话首问，`finish` 之前 |
+| `finish` | — | 本轮入库之后 |
+| `error` | `errorText` = `ChatErrorCode` | 任一阶段抛错 |
 
 **设计要点**
 
 * `topK=20` 是召回上限；`maxDistance=1.0` 实际不卡距离（距离不代表可回答性：缺主语的可答问题比无关问题离得更远）；rerank 把"精度"还回来。
 * **拒答优先于编造**：prompt 显式要求"找不到就说找不到"，rerank 后证据不足时也走拒答分支。
 * `history` 取最近 8 条且**在持久化新 user 消息之前**取（避免把当前消息当历史发回去）。
-* `requestId` 客户端可传入并复用为 assistant 消息 id —— 流式中断后能精确定位到那条消息做 regenerate。
+* `requestId` 由服务端生成，同时是 assistant 消息 id（`start.messageId`）。regenerate 是一个请求：带 `trigger: 'regenerate-message'` 和被重新回答的 `userMessageId`，服务端保留这条用户消息、删掉它之后的消息再生成。
 
 ---
 
@@ -355,9 +357,9 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 
 ### 7.1 体验指标
 
-* **TTFT**：首个 `token` 事件距请求开始的时间（前端可直接计时）。
-* **E2E Latency**：可拆分为 `progress(searching → searched)` / `progress(reranking → reranked)` / `progress(generating) → done` 三段——progress 事件就是为此设计的。
-* **Stream Error Rate**：`error` 事件占比。
+* **TTFT**：首个 `text-delta` 距请求开始的时间（前端可直接计时）。
+* **E2E Latency**：可拆分为 `progress(searching → searched)` / `progress(reranking → reranked)` / `progress(generating) → finish` 三段——`data-progress` 就是为此设计的。
+* **Stream Error Rate**：`error` 块占比。
 * **Abort Rate**：客户端主动 abort 占比，反映"答非所问/太啰嗦"。
 
 ### 7.2 RAG 质量指标（`/eval` 直接产出）

@@ -29,7 +29,7 @@ flowchart TD
     S --> R["selectFinalChunks() / rerank"]
     R --> P["buildPrompt()"]
     P --> L["streamLlmAnswer()"]
-    L --> O["SSE token stream"]
+    L --> O["UI Message Stream（text-delta）"]
     L --> M["appendMessage()"]
   end
 
@@ -196,11 +196,11 @@ await streamLlmAnswer(send, prompt, request.signal, requestId, {
 聊天接口会先处理：
 
 1. 用户鉴权：`requireUser()`。
-2. body 解析和 `requestId` 校验。
+2. body 解析；`requestId` 由服务端生成，同时用作助手消息 id。
 3. `message`、`conversationId`、`knowledgeBaseId` UUID 校验。
 4. 确认 conversation 存在，并且属于指定知识库。
 5. 读取最近 8 条历史消息作为 LLM chat history。
-6. 先持久化用户消息，再开始 SSE 输出。
+6. 先持久化用户消息（regenerate 时改为保留 `userMessageId` 那条、删掉其后的消息），再开始流式输出。
 
 如果会话仍是默认标题，会异步生成标题，不阻塞主 RAG 流程。
 
@@ -349,11 +349,10 @@ context 格式：
 3. `OPENROUTER_CHAT_MODEL`。
 4. catalog 默认模型。
 
-流式响应中的每个 text delta 会继续转发给浏览器：
+流式响应中的每个 text delta 会继续转发给浏览器（UI Message Stream，ADR-014）：
 
 ```text
-event: token
-data: {"delta":"..."}
+data: {"type":"text-delta","id":"text-1","delta":"..."}
 ```
 
 ### 4.8 结果持久化
@@ -376,39 +375,31 @@ await touchConversation(conversationId);
 
 ---
 
-## 5. SSE 事件顺序
+## 5. 流式事件顺序
 
-聊天接口返回 `text/event-stream`，典型顺序：
-
-```text
-progress { requestId, stage: "searching" }
-progress { requestId, stage: "searched", recalledCount }
-progress { requestId, stage: "reranking" }
-progress { requestId, stage: "reranked", finalCount, rerankSkipped }
-meta     { requestId, retrievedChunks }
-progress { requestId, stage: "generating" }
-token    { delta }
-token    { delta }
-done     { requestId }
-```
-
-如果 rerank 被跳过，`reranking` 事件不会发送，但仍会发送：
+聊天接口返回 AI SDK UI Message Stream（`text/event-stream`，ADR-014），典型顺序：
 
 ```text
-progress { requestId, stage: "reranked", finalCount, rerankSkipped: true }
+start            { messageId, messageMetadata: { requestId, conversationId, model } }
+data-progress    { stage: "searching", messageId }          ← transient
+data-progress    { stage: "searched", recalledCount }
+data-progress    { stage: "reranking" }                     ← 仅当召回 > 1
+data-progress    { stage: "reranked", finalCount, rerankSkipped }
+data-citations   [RetrievedChunk, ...]                       ← 随消息保留
+data-progress    { stage: "generating" }
+text-start / text-delta { delta } × N / text-end
+finish                                                       ← 入库之后
 ```
 
-异常时发送：
+如果 rerank 被跳过，`reranking` 不会发送，但仍会发送 `reranked`（`rerankSkipped: true`）。
 
-```text
-error { requestId, message }
-```
+拒答闸门触发时额外发送 `message-metadata { refusal }`，拒答句子作为唯一一个 `text-delta`。
 
-新会话首问时，标题异步生成完成后还会插入一条（时机不定）：
+异常时发送 `error { errorText: ChatErrorCode }`，代替后续部分。
 
-```text
-title { requestId, conversationId, title }
-```
+新会话首问时，标题生成后在 `finish` 之前插入 `data-title { conversationId, title }`（transient）。
+
+每 15 秒插入一行 `: keepalive` 注释，防止代理掐断空闲连接。
 
 ---
 
