@@ -4,7 +4,7 @@
 // deletes its knowledge bases before recording.
 //
 // Usage (from the repo root):
-//   mkdir -p /tmp/rec && NO_PROXY=localhost node docs/demo/record-demo.cjs "$PWD" /tmp/rec
+//   mkdir -p /tmp/rec && NO_PROXY=localhost node docs/demo/record-demo.mjs /tmp/rec
 // Writes raw.webm plus marks.json (segment timestamps; the video starts
 // ~1.6s after the "start" clock). Then speed up the eval wait 10x, where A/B
 // are the eval-wait / eval-done marks converted to video time:
@@ -14,11 +14,13 @@
 //     -r 30 -movflags +faststart demo.mp4
 // Upload demo.mp4 through a GitHub comment box and put the user-attachments
 // URL on its own line in both READMEs.
-const path = require("node:path")
-const fs = require("node:fs")
-const projectDir = process.argv[2]
-const outDir = process.argv[3]
-const { chromium } = require(require.resolve("@playwright/test", { paths: [projectDir] }))
+import path from "node:path"
+import fs from "node:fs"
+import { fileURLToPath } from "node:url"
+import { chromium } from "@playwright/test"
+
+const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const outDir = process.argv[2]
 
 const BASE = "http://localhost:3000"
 const EMAIL = "readme-video@knowflow.test"
