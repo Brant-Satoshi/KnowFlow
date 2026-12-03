@@ -1,20 +1,81 @@
+<div align="center"><a name="readme-top"></a>
+
 # KnowFlow
 
-> **English** · [简体中文](./README.zh-CN.md)
+**RAG chat over your own documents, with answers you can check**
 
-A Next.js (App Router) RAG chat application. Upload documents into a knowledge base, ask questions, get streamed answers with inline citations back to the source chunks.
+Upload documents into a knowledge base, ask questions, and get streamed answers whose inline citations open the exact source chunk.<br/>
+When retrieval finds nothing relevant, it says so instead of guessing.
+
+**English** · [简体中文](./README.zh-CN.md) · [Live demo][demo-link] · [Architecture](./Architecture.md) · [ADRs](./docs/adr/en/README.md) · [Issues][issues-link]
+
+[![][ci-shield]][ci-link]
+[![][nextjs-shield]][nextjs-link]
+[![][typescript-shield]][typescript-link]
+[![][pgvector-shield]][pgvector-link]
+[![][fastapi-shield]][fastapi-link]
+[![][openrouter-shield]][openrouter-link]
+
+</div>
+
+<br/>
 
 https://github.com/user-attachments/assets/cc1b0de6-60f3-4ed1-a3da-a63f55f33c7b
 
-**Live demo:** <https://ai-rag-app-ashen.vercel.app> — sign in with `demo@knowflow.local` / `KnowFlowDemo2026!`, open the Olympus Demo knowledge base and ask "Who is the lead researcher of the Olympus Initiative?" The demo account is shared and may be reset.
+## ✨ Features
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <b>📎 Answers with sources</b><br/>
+      Streamed answers cite their evidence inline; each citation opens the source chunk, highlighted in the document.
+    </td>
+    <td width="50%" valign="top">
+      <b>🛑 Refuses instead of guessing</b><br/>
+      With no usable evidence the refusal gate answers without calling the LLM, and marks the turn as a refusal.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>🔎 Tunable retrieval</b><br/>
+      pgvector recall, Cohere rerank, optional keyword + vector fusion (RRF), and file / type / title filters.
+    </td>
+    <td width="50%" valign="top">
+      <b>📊 Evaluation built in</b><br/>
+      Managed golden sets, Hit@k / nDCG / MRR, LLM-judged faithfulness and relevance, and run-to-run comparison.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>👥 Multi-tenant workspaces</b><br/>
+      Session-cookie auth; every knowledge base belongs to a workspace with owner / admin / member roles and invite links.
+    </td>
+    <td width="50%" valign="top">
+      <b>🐍 Python agent + MCP</b><br/>
+      A FastAPI service with a tool-calling agent endpoint, plus an MCP server that gives Claude Desktop a search tool.
+    </td>
+  </tr>
+</table>
 
 Stack: Next.js 16 (React 19) · PostgreSQL + pgvector (Supabase-hosted) · OpenRouter (chat + embeddings + Cohere rerank) · Supabase Storage (file blobs) · Tailwind v4 + Radix UI.
 
-Multi-tenant: session-cookie auth, and every knowledge base belongs to a workspace with owner/admin/member roles, invite links, and a workspace switcher on the home page.
+<div align="right">
 
----
+[![][back-to-top]](#readme-top)
 
-## Quickstart
+</div>
+
+## 🚀 Live demo
+
+<https://rag.brantsatoshi.com> — sign in with `demo@knowflow.local` / `KnowFlowDemo2026!`, open the Olympus Demo knowledge base and ask "Who is the lead researcher of the Olympus Initiative?" The demo account is shared and may be reset.
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 🛠 Quickstart
 
 ```bash
 pnpm install
@@ -106,9 +167,13 @@ If you're pointing at Supabase / a remote Postgres, run `make migrate-supabase` 
 
 `make seed` embeds the tracked `sample.txt` / `sample-zh.txt` fixtures and replaces only `demo@knowflow.local`; it never clears other accounts. It also creates the built-in `olympus` / `olympus-zh` eval datasets, but only when a dataset of that name is absent — an edited dataset is never restored to the template. It prints the login and fixed KB id when complete. Override the demo credentials with `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`. Use `pnpm seed:demo -- --dry-run` to verify fixture/chunk counts without network or database writes.
 
----
+<div align="right">
 
-## Scripts
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 📜 Scripts
 
 | Command | Description |
 | --- | --- |
@@ -122,9 +187,13 @@ If you're pointing at Supabase / a remote Postgres, run `make migrate-supabase` 
 | `pnpm seed:demo` | Idempotently create the demo login, indexed bilingual KB, and built-in eval datasets |
 | `pnpm eval:hybrid-ab -- --knowledge-base-id=<uuid> --dataset-id=<uuid>` | Compare vector vs hybrid retrieval quality and latency |
 
----
+<div align="right">
 
-## Routes
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 🗺 Routes
 
 Five user-facing pages — do not add more:
 
@@ -135,9 +204,13 @@ Five user-facing pages — do not add more:
 
 API surface lives under `app/api/` (auth, workspaces, knowledge bases, files, conversations, RAG search, chat stream, eval datasets and runs). See `Architecture.md` for the full inventory.
 
----
+<div align="right">
 
-## How a chat request flows
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 🔄 How a chat request flows
 
 `POST /api/chat/stream` (SSE):
 
@@ -167,9 +240,13 @@ Hybrid remains experimental and defaults off: the reproducible `olympus-zh` A/B 
 
 Dimensions are ANDed; values within a dimension are ORed. Validation lives in `parseRetrievalFilter` (`lib/validation.ts`); the filter compiles to extra SQL `WHERE` clauses in `searchChunks` (`lib/db/chunks.ts`).
 
----
+<div align="right">
 
-## Conventions
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 📐 Conventions
 
 - **API response shape**: every endpoint returns `{ requestId, ok, data?, error? }` via `lib/api/response.ts`.
 - **i18n**: no hardcoded English/Chinese in JSX or `aria-label` — strings live in `lib/i18n/translations.ts` (both `en` and `zh`).
@@ -177,3 +254,27 @@ Dimensions are ANDed; values within a dimension are ORed. Validation lives in `p
 - **No new top-level routes**, **no new npm dependencies**, and **don't change the DB schema or API response shape** without explicit ask.
 
 See `CLAUDE.md` for the full set of repo conventions and `Architecture.md` for the design rationale, tradeoffs, and failure-mode strategies. Individual decisions and their tradeoffs are recorded in [`docs/adr/`](./docs/adr/README.md).
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+<!-- LINK GROUP -->
+
+[back-to-top]: https://img.shields.io/badge/-BACK_TO_TOP-151515?style=flat-square
+[demo-link]: https://rag.brantsatoshi.com
+[issues-link]: https://github.com/Brant-Satoshi/KnowFlow/issues
+[ci-link]: https://github.com/Brant-Satoshi/KnowFlow/actions/workflows/ci.yml
+[ci-shield]: https://img.shields.io/github/actions/workflow/status/Brant-Satoshi/KnowFlow/ci.yml?branch=main&label=CI&labelColor=black&logo=githubactions&logoColor=white&style=flat-square
+[nextjs-link]: https://nextjs.org
+[nextjs-shield]: https://img.shields.io/badge/Next.js-16-white?labelColor=black&logo=nextdotjs&logoColor=white&style=flat-square
+[typescript-link]: https://www.typescriptlang.org
+[typescript-shield]: https://img.shields.io/badge/TypeScript-strict-3178c6?labelColor=black&logo=typescript&logoColor=white&style=flat-square
+[pgvector-link]: https://github.com/pgvector/pgvector
+[pgvector-shield]: https://img.shields.io/badge/PostgreSQL-pgvector-4169e1?labelColor=black&logo=postgresql&logoColor=white&style=flat-square
+[fastapi-link]: https://fastapi.tiangolo.com
+[fastapi-shield]: https://img.shields.io/badge/FastAPI-agent_service-009688?labelColor=black&logo=fastapi&logoColor=white&style=flat-square
+[openrouter-link]: https://openrouter.ai
+[openrouter-shield]: https://img.shields.io/badge/OpenRouter-chat_·_embed_·_rerank-6467f2?labelColor=black&style=flat-square
