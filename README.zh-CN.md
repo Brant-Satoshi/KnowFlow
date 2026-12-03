@@ -1,20 +1,81 @@
+<div align="center"><a name="readme-top"></a>
+
 # KnowFlow
 
-> [English](./README.md) · **简体中文**
+**基于你自己文档的 RAG 问答，每个回答都能查证**
 
-一个基于 Next.js（App Router）的 RAG 文档问答应用。把文档上传到知识库后，提问得到带行内引用的流式回答，引用可直接定位到来源 chunk。
+把文档上传到知识库后提问，得到流式回答；行内引用可直接打开对应的来源 chunk。<br/>
+检索不到相关内容时，它会直说，而不是瞎猜。
+
+[English](./README.md) · **简体中文** · [在线演示][demo-link] · [架构](./Architecture.md) · [ADR](./docs/adr/README.md) · [问题反馈][issues-link]
+
+[![][ci-shield]][ci-link]
+[![][nextjs-shield]][nextjs-link]
+[![][typescript-shield]][typescript-link]
+[![][pgvector-shield]][pgvector-link]
+[![][fastapi-shield]][fastapi-link]
+[![][openrouter-shield]][openrouter-link]
+
+</div>
+
+<br/>
 
 https://github.com/user-attachments/assets/cc1b0de6-60f3-4ed1-a3da-a63f55f33c7b
 
-**在线演示：**<https://ai-rag-app-ashen.vercel.app>，用 `demo@knowflow.local` / `KnowFlowDemo2026!` 登录后，在知识库 Olympus Demo 里可以问“奥林匹斯计划的首席研究员是谁？”演示账号是公用的，数据可能被重置。
+## ✨ 功能特性
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <b>📎 回答带出处</b><br/>
+      流式回答在行内标注证据；点击引用即可打开来源 chunk，并在原文中高亮。
+    </td>
+    <td width="50%" valign="top">
+      <b>🛑 宁可拒答也不瞎猜</b><br/>
+      没有可用证据时，拒答闸门不调用 LLM 直接回复，并把这一轮标记为拒答。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>🔎 可调的检索链路</b><br/>
+      pgvector 召回、Cohere 重排，可选关键词 + 向量融合（RRF），以及按文件 / 类型 / 标题过滤。
+    </td>
+    <td width="50%" valign="top">
+      <b>📊 内置评测</b><br/>
+      可管理的黄金集，Hit@k / nDCG / MRR，LLM 评审的忠实度与相关性，以及多次运行对比。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>👥 多租户工作区</b><br/>
+      会话 cookie 认证；每个知识库归属一个 workspace，支持 owner / admin / member 角色和邀请链接。
+    </td>
+    <td width="50%" valign="top">
+      <b>🐍 Python Agent + MCP</b><br/>
+      FastAPI 服务提供工具调用 agent 接口，另有 MCP server 为 Claude Desktop 提供检索工具。
+    </td>
+  </tr>
+</table>
 
 技术栈：Next.js 16（React 19）· PostgreSQL + pgvector（Supabase 托管）· OpenRouter（chat + embeddings + Cohere rerank）· Supabase Storage（文件 blob）· Tailwind v4 + Radix UI。
 
-多租户：会话 cookie 认证；每个知识库归属一个 workspace，支持 owner/admin/member 角色、邀请链接，首页带 workspace 切换器。
+<div align="right">
 
----
+[![][back-to-top]](#readme-top)
 
-## 快速开始
+</div>
+
+## 🚀 在线演示
+
+<https://rag.brantsatoshi.com>，用 `demo@knowflow.local` / `KnowFlowDemo2026!` 登录后，在知识库 Olympus Demo 里可以问“奥林匹斯计划的首席研究员是谁？”演示账号是公用的，数据可能被重置。
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 🛠 快速开始
 
 ```bash
 pnpm install
@@ -106,9 +167,13 @@ make seed        # 固定 demo 账号 + 奥林匹斯双语知识库 + 内置评�
 
 `make seed` 会向量化仓库内的 `sample.txt` / `sample-zh.txt`，并且只替换 `demo@knowflow.local`，不会清空其他账号。它还会创建内置评测集 `olympus` / `olympus-zh`——仅在同名评测集不存在时创建，已被编辑过的评测集绝不会被还原成模板。完成后会打印登录信息和固定 KB id；可用 `DEMO_SEED_EMAIL`、`DEMO_SEED_PASSWORD` 覆盖 demo 凭据。`pnpm seed:demo -- --dry-run` 只校验 fixture/chunk 数，不访问网络也不写数据库。
 
----
+<div align="right">
 
-## 脚本
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 📜 脚本
 
 | 命令 | 说明 |
 | --- | --- |
@@ -122,9 +187,13 @@ make seed        # 固定 demo 账号 + 奥林匹斯双语知识库 + 内置评�
 | `pnpm seed:demo` | 幂等创建 demo 登录、已索引的双语 KB 和内置评测集 |
 | `pnpm eval:hybrid-ab -- --knowledge-base-id=<uuid> --dataset-id=<uuid>` | 对比 vector / hybrid 的质量与延迟 |
 
----
+<div align="right">
 
-## 页面路由
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 🗺 页面路由
 
 固定 5 个，不再增加：
 
@@ -135,9 +204,13 @@ make seed        # 固定 demo 账号 + 奥林匹斯双语知识库 + 内置评�
 
 API 接口在 `app/api/` 下（auth、workspaces、knowledge bases、files、conversations、RAG search、chat stream、eval datasets 与 runs）。完整清单见 `Architecture.md`。
 
----
+<div align="right">
 
-## 一次 chat 请求的流程
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 🔄 一次 chat 请求的流程
 
 `POST /api/chat/stream`（SSE）：
 
@@ -167,9 +240,13 @@ hybrid 仍是默认关闭的实验功能：可复现的 `olympus-zh` A/B 显示�
 
 维度之间是 AND，维度内部是 OR。校验逻辑在 `parseRetrievalFilter`（`lib/validation.ts`）；过滤器最终编译成 `searchChunks`（`lib/db/chunks.ts`）里额外的 SQL `WHERE` 条件。
 
----
+<div align="right">
 
-## 项目约定
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 📐 项目约定
 
 - **API 响应结构**：所有接口走 `lib/api/response.ts`，统一返回 `{ requestId, ok, data?, error? }`。
 - **i18n**：JSX 与 `aria-label` 里禁止硬编码中英文 —— 文案统一在 `lib/i18n/translations.ts`（`en` 与 `zh` 同时维护）。
@@ -177,3 +254,27 @@ hybrid 仍是默认关闭的实验功能：可复现的 `olympus-zh` A/B 显示�
 - **不增加新的顶层路由**、**不引入新 npm 依赖**、**未明确要求时不改 DB schema 与 API 响应结构**。
 
 完整约定见 `CLAUDE.md`；设计理由、关键权衡与失败策略见 `Architecture.md`。
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+<!-- LINK GROUP -->
+
+[back-to-top]: https://img.shields.io/badge/-BACK_TO_TOP-151515?style=flat-square
+[demo-link]: https://rag.brantsatoshi.com
+[issues-link]: https://github.com/Brant-Satoshi/KnowFlow/issues
+[ci-link]: https://github.com/Brant-Satoshi/KnowFlow/actions/workflows/ci.yml
+[ci-shield]: https://img.shields.io/github/actions/workflow/status/Brant-Satoshi/KnowFlow/ci.yml?branch=main&label=CI&labelColor=black&logo=githubactions&logoColor=white&style=flat-square
+[nextjs-link]: https://nextjs.org
+[nextjs-shield]: https://img.shields.io/badge/Next.js-16-white?labelColor=black&logo=nextdotjs&logoColor=white&style=flat-square
+[typescript-link]: https://www.typescriptlang.org
+[typescript-shield]: https://img.shields.io/badge/TypeScript-strict-3178c6?labelColor=black&logo=typescript&logoColor=white&style=flat-square
+[pgvector-link]: https://github.com/pgvector/pgvector
+[pgvector-shield]: https://img.shields.io/badge/PostgreSQL-pgvector-4169e1?labelColor=black&logo=postgresql&logoColor=white&style=flat-square
+[fastapi-link]: https://fastapi.tiangolo.com
+[fastapi-shield]: https://img.shields.io/badge/FastAPI-agent_service-009688?labelColor=black&logo=fastapi&logoColor=white&style=flat-square
+[openrouter-link]: https://openrouter.ai
+[openrouter-shield]: https://img.shields.io/badge/OpenRouter-chat_·_embed_·_rerank-6467f2?labelColor=black&style=flat-square
