@@ -191,7 +191,7 @@ export function OverviewTab({
   }
 
   return (
-    <div className="flex flex-col gap-4 max-w-295">
+    <div className="flex flex-col gap-4">
       {curMetrics && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           {HERO_SPECS.map((spec, i) => {

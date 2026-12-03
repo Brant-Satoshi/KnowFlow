@@ -656,7 +656,7 @@ export function DatasetTab({
   const selected = datasets.find((d) => d.id === selectedDatasetId) ?? null;
 
   return (
-    <div className="flex flex-col gap-4 max-w-295">
+    <div className="flex flex-col gap-4">
       {/* dataset picker strip */}
       <div className="bg-card border border-border rounded-xl p-3 flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1.5 mr-auto">

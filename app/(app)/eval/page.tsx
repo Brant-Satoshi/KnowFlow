@@ -259,6 +259,7 @@ function EvalPageContent() {
       <main className="min-w-0 flex flex-col text-foreground">
           {/* ── Topbar ── */}
           <div className="z-20 border-b border-border bg-background/90 backdrop-blur px-4 py-2.5 md:sticky md:top-0 md:px-5">
+            <div className="mx-auto w-full max-w-295 2xl:max-w-400">
             <div className="flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center md:gap-3">
               <div className="flex items-baseline gap-3 md:mr-auto">
                 <span className="text-[15px] font-sans font-semibold">{titles[activeTab]}</span>
@@ -369,10 +370,12 @@ function EvalPageContent() {
                 </select>
               </div>
             )}
+            </div>
           </div>
 
           {/* ── Content ── */}
-          <div className="p-5 space-y-4">
+          <div className="p-5">
+          <div className="mx-auto w-full max-w-295 2xl:max-w-400 space-y-4">
             {runError && <p className="text-[14px] font-sans" style={{ color: EVAL_NEGATIVE_INK }}>{runError}</p>}
             {runIssues && (
               <GoldsetIssuesPanel
@@ -423,6 +426,7 @@ function EvalPageContent() {
                 evalT={evalT}
               />
             )}
+          </div>
           </div>
         </main>
     </>
