@@ -4,6 +4,8 @@
 
 A Next.js (App Router) RAG chat application. Upload documents into a knowledge base, ask questions, get streamed answers with inline citations back to the source chunks.
 
+https://github.com/user-attachments/assets/cc1b0de6-60f3-4ed1-a3da-a63f55f33c7b
+
 **Live demo:** <https://ai-rag-app-ashen.vercel.app> — sign in with `demo@knowflow.local` / `KnowFlowDemo2026!`, open the Olympus Demo knowledge base and ask "Who is the lead researcher of the Olympus Initiative?" The demo account is shared and may be reset.
 
 Stack: Next.js 16 (React 19) · PostgreSQL + pgvector (Supabase-hosted) · OpenRouter (chat + embeddings + Cohere rerank) · Supabase Storage (file blobs) · Tailwind v4 + Radix UI.
