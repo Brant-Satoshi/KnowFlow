@@ -47,7 +47,7 @@
   ├─ /api/conversations/[id]         (GET / PATCH / DELETE)
   ├─ /api/conversations/[id]/messages(GET / POST 历史消息)
   ├─ /api/rag/search                 (POST 纯检索，调试/eval 用，支持 RetrievalFilter 与 mode: vector | keyword | hybrid)
-  ├─ /api/chat/stream                (POST SSE：progress → meta → token* → done|error，+title)
+  ├─ /api/chat/stream                (POST UI Message Stream：start → data-progress* → data-citations? → text-delta* → finish|error，+data-title；见 ADR-014)
   ├─ /api/eval/run                   (POST 跑 curated 题集 + 双跑对比，支持 RetrievalFilter)
   ├─ /api/eval/runs、runs/[id]       (GET 历史 run 列表 / 详情)
   └─ /api/eval/validate              (POST 校验数据集)
@@ -126,7 +126,6 @@ lib/
 ├── api/response.ts             # 统一 { requestId, ok, data?, error? } + success()/error()
 ├── auth/                       # session cookie 认证（sessions / users / password / cookie / current-user）
 ├── authz/access.ts             # workspace 访问守卫（requireKnowledgeBaseAccess 等，跨租户 404）
-├── chat/sse.ts                 # 客户端 SSE 解析
 ├── db/
 │   ├── schema/                 # Drizzle ORM 模型（core.ts + eval.ts + auth.ts），仅供类型推断
 │   ├── pg.ts                   # pg Pool + query/execute helpers
@@ -279,7 +278,7 @@ interface RetrievedChunk {
 | `start` | `messageId`（服务端生成，= `requestId` = 入库的助手消息 id）、`messageMetadata { requestId, conversationId, model }` | 最先 |
 | `data-progress` | `stage: 'searching' \| 'searched' \| 'reranking' \| 'reranked' \| 'generating'`，附 `messageId` / `recalledCount` / `finalCount` / `rerankSkipped`；transient | 阶段切换 |
 | `message-metadata` | `{ refusal: 'empty' \| 'low_score' }` | 仅拒答闸门触发时 |
-| `data-citations` | `RetrievedChunk[]`，随消息保留 | 生成开始前 |
+| `data-citations` | `RetrievedChunk[]`，随消息保留 | 生成开始前；只在检索到片段时发送（空召回拒答时没有） |
 | `text-delta` | `delta: string`（上游 delta 原样转发） | 每个增量 |
 | `data-title` | `conversationId, title`；transient | 新会话首问，`finish` 之前 |
 | `finish` | — | 本轮入库之后 |
@@ -380,7 +379,7 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
   [<requestId>] chat error: <stack>
   [<requestId>] onComplete failed: <stack>
   ```
-* SSE 内每个事件也带 `requestId`，方便客户端把前后端日志对上。
+* 流的 `start.messageMetadata` 带 `requestId`（也是助手消息 id），方便客户端把前后端日志对上。
 
 ---
 
@@ -407,8 +406,8 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 ### 8.4 流式中断（网络抖动 / 用户 abort）
 
 * `request.signal` 透传给 embed / rerank / 上游 LLM fetch，全链路可中断。
-* `finally` 里 `controller.close()`，确保连接收尾；`onComplete` 仍会用已积累的部分文本入库（>0 长度才入），便于"半成品消息"能在 UI 看到。
-* 幂等键：客户端可传 `requestId` + `userMessageId`，server 用 client 传入的 UUID 直接落库，重试不会复制行。
+* `execute` 结束后流自动关闭（写入在客户端断开后静默丢弃）；`onComplete` 仍会用已积累的部分文本入库（>0 长度才入），便于"半成品消息"能在 UI 看到。
+* 助手消息 id 由服务端生成（= `requestId`）；用户消息 id 由客户端生成（`userMessageId`），server 按它落库，regenerate 也靠它定位。
 
 ### 8.5 解析失败（PDF 结构异常等）
 

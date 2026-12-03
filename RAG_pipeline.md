@@ -381,19 +381,21 @@ await touchConversation(conversationId);
 
 ```text
 start            { messageId, messageMetadata: { requestId, conversationId, model } }
-data-progress    { stage: "searching", messageId }          ← transient
+data-progress    { stage: "searching" }
 data-progress    { stage: "searched", recalledCount }
 data-progress    { stage: "reranking" }                     ← 仅当召回 > 1
 data-progress    { stage: "reranked", finalCount, rerankSkipped }
-data-citations   [RetrievedChunk, ...]                       ← 随消息保留
+data-citations   [RetrievedChunk, ...]                       ← 随消息保留；仅当检索到片段
 data-progress    { stage: "generating" }
 text-start / text-delta { delta } × N / text-end
 finish                                                       ← 入库之后
 ```
 
+每个 `data-progress` 都是 transient，并带上助手消息 id `messageId`。
+
 如果 rerank 被跳过，`reranking` 不会发送，但仍会发送 `reranked`（`rerankSkipped: true`）。
 
-拒答闸门触发时额外发送 `message-metadata { refusal }`，拒答句子作为唯一一个 `text-delta`。
+拒答闸门触发时额外发送 `message-metadata { refusal }`，拒答句子作为唯一一个 `text-delta`；空召回拒答时没有 `data-citations`。
 
 异常时发送 `error { errorText: ChatErrorCode }`，代替后续部分。
 
@@ -552,9 +554,9 @@ pnpm eval:hybrid-ab -- --knowledge-base-id=<uuid> --dataset-id=<uuid> --rerank=o
 | --- | --- |
 | 文件解析 | 文件状态更新为 `failed`，接口返回 `{ requestId, ok: false, error }` |
 | embedding | 直接报错，避免维度错误或空向量进入检索 |
-| vector search | 抛错并发送 SSE `error` |
+| vector search | 抛错并在流里发送 `error`（`errorText` = 错误码） |
 | rerank | 记录错误，回退到 recall 原顺序 |
-| LLM 请求 | 发送 SSE `error`，不写入空助手消息 |
+| LLM 请求 | 在流里发送 `error`，不写入空助手消息 |
 | assistant 持久化 | 记录 `onComplete` 错误，不影响已经发送到前端的 token |
 
 ---
@@ -584,4 +586,4 @@ type RunRagPipelineResult = {
 };
 ```
 
-这样 route handler 只负责鉴权、请求校验、SSE 事件和消息持久化；RAG 召回、rerank、prompt 构造则集中在一个可测试的模块中。
+这样 route handler 只负责鉴权、请求校验、流式输出和消息持久化；RAG 召回、rerank、prompt 构造则集中在一个可测试的模块中。
