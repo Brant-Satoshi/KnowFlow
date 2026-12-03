@@ -169,6 +169,34 @@ export async function deleteMessages(
   );
 }
 
+/**
+ * Regenerate support: keep the user message `userMessageId` and delete every
+ * message after it in the conversation. Returns the kept user message, or null
+ * (deleting nothing) when no such user message exists in this conversation.
+ */
+export async function truncateAfterUserMessage(
+  conversationId: string,
+  userMessageId: string,
+): Promise<StoredMessage | null> {
+  const anchor = await query<StoredMessage>(
+    `SELECT ${MESSAGE_SELECT}
+     FROM messages
+     WHERE conversation_id = $1::uuid AND id = $2::uuid AND role = 'user';`,
+    [conversationId, userMessageId]
+  );
+  if (anchor.length === 0) return null;
+
+  await execute(
+    `DELETE FROM messages m
+     USING messages a
+     WHERE a.id = $2::uuid
+       AND m.conversation_id = $1::uuid
+       AND (m.created_at, m.id) > (a.created_at, a.id);`,
+    [conversationId, userMessageId]
+  );
+  return anchor[0];
+}
+
 export async function listRecentMessages(
   conversationId: string,
   limit: number

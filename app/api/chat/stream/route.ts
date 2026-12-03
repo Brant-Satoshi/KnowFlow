@@ -3,13 +3,13 @@ import {
   DEFAULT_CONVERSATION_TITLE,
   listRecentMessages,
   touchConversation,
+  truncateAfterUserMessage,
   updateConversationModel,
   updateConversationTitle,
 } from '@/lib/db/conversations';
 import { isKnownChatModel } from '@/lib/llm/catalog';
 import {
   buildPrompt,
-  formatSse,
   generateConversationTitle,
   streamLlmAnswer,
   type ChatHistoryMessage,
@@ -21,6 +21,12 @@ import { resolveRerankProvider } from '@/lib/models';
 import { assessRetrieval } from '@/lib/rag/refusal-gate';
 import { recallChunks, RETRIEVAL, selectFinalChunks } from '@/lib/rag/retrieve';
 import { NextRequest } from 'next/server';
+import {
+  createUIMessageStream,
+  JsonToSseTransformStream,
+  UI_MESSAGE_STREAM_HEADERS,
+  type UIMessageChunk,
+} from 'ai';
 import { isValidUuid, parseRetrievalFilter } from '@/lib/validation';
 import type { RetrievedChunk } from '@/lib/types';
 import { requireUser } from '@/lib/auth/current-user';
@@ -28,9 +34,12 @@ import { isNotFoundOrForbiddenError, requireConversationAccess } from '@/lib/aut
 
 const MAX_HISTORY_MESSAGES = 8;
 
-// Keep the connection visibly alive through proxies and let the client's idle
-// watchdog (3× this interval) distinguish a slow stage from a dead connection.
+// Keep the connection visibly alive through proxies during silent stages
+// (embedding, rerank, LLM time-to-first-token).
 const KEEPALIVE_INTERVAL_MS = 15_000;
+
+// The single text part of an assistant turn.
+const TEXT_PART_ID = 'text-1';
 
 // How long the stream waits after the answer finishes for the async title task
 // to flush its `title` event before closing. Title generation starts at
@@ -50,13 +59,105 @@ function settleOrTimeout(p: Promise<unknown>, ms: number): Promise<void> {
   });
 }
 
-function sseHeaders(): HeadersInit {
-  return {
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-cache, no-transform',
-    Connection: 'keep-alive',
-    'X-Accel-Buffering': 'no',
+/**
+ * Interleave SSE comment lines into an SSE text stream. The UI Message Stream
+ * has no heartbeat of its own; comments are ignored by the client's parser but
+ * keep bytes flowing so proxies don't drop an idle connection.
+ */
+function withKeepalive(sse: ReadableStream<string>, intervalMs: number): ReadableStream<string> {
+  const reader = sse.getReader();
+  let keepalive: ReturnType<typeof setInterval> | undefined;
+  return new ReadableStream<string>({
+    start(controller) {
+      keepalive = setInterval(() => {
+        try {
+          controller.enqueue(': keepalive\n\n');
+        } catch {
+          clearInterval(keepalive);
+        }
+      }, intervalMs);
+      void (async () => {
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            controller.enqueue(value);
+          }
+          controller.close();
+        } catch (err) {
+          try {
+            controller.error(err);
+          } catch {
+            // already cancelled by the client
+          }
+        } finally {
+          clearInterval(keepalive);
+        }
+      })();
+    },
+    cancel(reason) {
+      clearInterval(keepalive);
+      return reader.cancel(reason);
+    },
+  });
+}
+
+/**
+ * Translate the pipeline's `send(event, data)` calls into UI Message Stream
+ * chunks (ADR-014). `streamLlmAnswer` and `emitRefusal` keep their `send`
+ * contract; this is the only place that knows the wire format.
+ */
+function createUiMessageSend(write: (chunk: UIMessageChunk) => void, messageId: string) {
+  let textStarted = false;
+  let done = false;
+  const send: SseSend = (event, data) => {
+    const payload = (data ?? {}) as Record<string, unknown>;
+    switch (event) {
+      case 'meta': {
+        if (typeof payload.refusal === 'string') {
+          write({ type: 'message-metadata', messageMetadata: { refusal: payload.refusal } });
+        }
+        if (Array.isArray(payload.retrievedChunks) && payload.retrievedChunks.length > 0) {
+          write({ type: 'data-citations', data: payload.retrievedChunks });
+        }
+        return;
+      }
+      case 'progress': {
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { requestId: _requestId, ...progress } = payload;
+        write({ type: 'data-progress', data: { ...progress, messageId }, transient: true });
+        return;
+      }
+      case 'token': {
+        if (typeof payload.delta !== 'string' || payload.delta.length === 0) return;
+        if (!textStarted) {
+          textStarted = true;
+          write({ type: 'text-start', id: TEXT_PART_ID });
+        }
+        write({ type: 'text-delta', id: TEXT_PART_ID, delta: payload.delta });
+        return;
+      }
+      case 'done': {
+        if (textStarted) write({ type: 'text-end', id: TEXT_PART_ID });
+        done = true;
+        return;
+      }
+      case 'error': {
+        // Only the code reaches the client; the raw message stays in the log.
+        write({ type: 'error', errorText: typeof payload.code === 'string' ? payload.code : 'llm_error' });
+        return;
+      }
+      case 'title': {
+        write({
+          type: 'data-title',
+          data: { conversationId: payload.conversationId, title: payload.title },
+          transient: true,
+        });
+        return;
+      }
+    }
   };
+  return { send, isDone: () => done };
 }
 
 function getStringField(body: unknown, key: string): string | undefined {
@@ -80,16 +181,18 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Prefer client-supplied requestId so it matches the assistant message id; fall back if absent.
-  const clientRequestId = getStringField(body, 'requestId');
-  const requestId = clientRequestId && isValidUuid(clientRequestId) ? clientRequestId : crypto.randomUUID();
+  // One server-generated id serves as the requestId and the assistant message id:
+  // it is sent on the stream's `start` chunk and used for the DB row (ADR-014).
+  const requestId = crypto.randomUUID();
 
   // Optional client-generated user message id. Lets regenerate target the right rows.
+  const trigger = getStringField(body, 'trigger') === 'regenerate-message' ? 'regenerate-message' : 'submit-message';
+
   const clientUserMessageId = getStringField(body, 'userMessageId');
   const userMessageId =
     clientUserMessageId && isValidUuid(clientUserMessageId) ? clientUserMessageId : undefined;
 
-  const message = getStringField(body, 'message');
+  let message = getStringField(body, 'message');
   if (!message || !message.trim()) {
     return Response.json(
       { requestId, ok: false, error: 'Message is required' },
@@ -168,34 +271,46 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  // Fetch history BEFORE persisting the new user message so we send only prior turns.
-  const recentMessages = await listRecentMessages(conversationId, MAX_HISTORY_MESSAGES);
-  const history: ChatHistoryMessage[] = recentMessages.map((m) => ({
-    role: m.role,
-    content: m.content,
-  }));
+  // History always comes from the DB, never from the request body.
+  let history: ChatHistoryMessage[];
+  if (trigger === 'regenerate-message') {
+    // Keep the user message being re-answered; drop its answer and every later
+    // turn. One request, so there is no window where the turn is half-deleted.
+    const anchor = userMessageId
+      ? await truncateAfterUserMessage(conversationId, userMessageId)
+      : null;
+    if (!anchor) {
+      return Response.json(
+        { requestId, ok: false, error: 'Message to regenerate not found' },
+        { status: 400 },
+      );
+    }
+    message = anchor.content;
+    const recent = await listRecentMessages(conversationId, MAX_HISTORY_MESSAGES + 1);
+    history = recent
+      .filter((m) => m.id !== anchor.id)
+      .slice(-MAX_HISTORY_MESSAGES)
+      .map((m) => ({ role: m.role, content: m.content }));
+  } else {
+    // Fetch history BEFORE persisting the new user message so we send only prior turns.
+    const recentMessages = await listRecentMessages(conversationId, MAX_HISTORY_MESSAGES);
+    history = recentMessages.map((m) => ({ role: m.role, content: m.content }));
+    await appendMessage(conversationId, 'user', message, undefined, userMessageId);
+  }
 
-  await appendMessage(conversationId, 'user', message, undefined, userMessageId);
-
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start: async (controller) => {
+  const uiStream = createUIMessageStream({
+    execute: async ({ writer }) => {
       let streamOpen = true;
-      const send: SseSend = (event, data) => {
-        if (!streamOpen) return;
-        controller.enqueue(encoder.encode(formatSse(event, data)));
+      const write = (chunk: UIMessageChunk) => {
+        if (streamOpen) writer.write(chunk);
       };
+      const { send, isDone } = createUiMessageSend(write, requestId);
 
-      // SSE comment lines: ignored by the parser, but they keep bytes flowing
-      // during silent stages (embedding, rerank, LLM time-to-first-token).
-      const keepalive = setInterval(() => {
-        try {
-          controller.enqueue(encoder.encode(': keepalive\n\n'));
-        } catch {
-          // Client is gone; the in-flight work sees request.signal separately.
-          clearInterval(keepalive);
-        }
-      }, KEEPALIVE_INTERVAL_MS);
+      write({
+        type: 'start',
+        messageId: requestId,
+        messageMetadata: { requestId, conversationId, model: modelId ?? null },
+      });
 
       // First turn only: generate the title concurrently with retrieval + the
       // answer stream. Held in `titleTask` (not fire-and-forget) so the finally
@@ -333,21 +448,23 @@ export async function POST(request: NextRequest) {
           message: e instanceof Error ? e.message : 'Chat failed',
         });
       } finally {
-        // Drain the async title task so its `title` event flushes while the
-        // stream is still open. Without this, on a conversation's first turn the
-        // title is generated and persisted but its SSE event is dropped (stream
-        // already closed), leaving the sidebar on the default title until reload.
-        // The client keeps reading past `done` precisely to receive it. Bounded
-        // so a hung title-gen can never hold the stream open indefinitely.
+        // Drain the async title task so its `data-title` part is written before
+        // `finish`. Without this, on a conversation's first turn the title is
+        // generated and persisted but never reaches the sidebar until reload.
+        // Bounded so a hung title-gen can never hold the stream open indefinitely.
         if (titleTask) {
           await settleOrTimeout(titleTask, TITLE_DRAIN_TIMEOUT_MS);
         }
+        // `finish` only after the turn was persisted (the pipeline's `done`),
+        // so the client can't regenerate against a pending insert.
+        if (isDone()) write({ type: 'finish' });
         streamOpen = false;
-        clearInterval(keepalive);
-        controller.close();
       }
     },
   });
 
-  return new Response(stream, { headers: sseHeaders() });
+  const sse = withKeepalive(uiStream.pipeThrough(new JsonToSseTransformStream()), KEEPALIVE_INTERVAL_MS);
+  return new Response(sse.pipeThrough(new TextEncoderStream()), {
+    headers: { ...UI_MESSAGE_STREAM_HEADERS, 'cache-control': 'no-cache, no-transform' },
+  });
 }

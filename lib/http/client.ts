@@ -156,36 +156,6 @@ export class HttpClient {
   deleteWithBody<T = unknown>(path: string, body?: HttpBody, options?: HttpRequestOptions): Promise<T> {
     return this.request<T>('DELETE', path, body, options);
   }
-
-  /**
-   * Streaming request (e.g. SSE at /api/chat/stream). Returns the raw
-   * `Response` so consumers read `response.body` as a `ReadableStream`
-   * unchanged. Throws `HttpError` only on non-2xx, parsing the error envelope
-   * the same way the JSON helpers do; the success body is never consumed here.
-   */
-  async stream(
-    method: string,
-    path: string,
-    body?: HttpBody,
-    options?: HttpRequestOptions,
-  ): Promise<Response> {
-    const response = await fetch(this.baseUrl + path, buildInit(method, body, options));
-
-    if (!response.ok) {
-      const errPayload = (await response.json().catch(() => null)) as ApiResponse | null;
-      const message =
-        (errPayload && typeof errPayload.error === 'string' && errPayload.error) ||
-        response.statusText ||
-        `HTTP ${response.status}`;
-      throw new HttpError(message, {
-        status: response.status,
-        data: errPayload?.data,
-        requestId: errPayload?.requestId,
-      });
-    }
-
-    return response;
-  }
 }
 
 /** Shared singleton for internal same-origin /api calls. */
