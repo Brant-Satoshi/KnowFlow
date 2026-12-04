@@ -340,6 +340,12 @@ export const translations = {
       },
       noCitationWarning:
         "This answer cites no sources, so it may not be grounded in your documents. Verify before relying on it.",
+      connection: {
+        reconnecting: "Connection lost. Reconnecting… (attempt {attempt} of {max})",
+        disconnected: "Disconnected. The answer may still be generating.",
+        reconnect: "Reconnect",
+      },
+      activeRunExists: "An answer is still being generated in this conversation. Showing it now; your message was kept.",
       process: {
         processLabel: "Process",
         understanding: "Preparing",
@@ -936,6 +942,12 @@ export const translations = {
         llm_error: "生成回答时出错，请重试。",
       },
       noCitationWarning: "该回答未标注引用来源，可能未完全基于你的文档，请谨慎参考。",
+      connection: {
+        reconnecting: "连接已断开，正在重新连接…（第 {attempt}/{max} 次）",
+        disconnected: "连接已断开，回答可能仍在生成。",
+        reconnect: "重新连接",
+      },
+      activeRunExists: "这个对话还有一个回答正在生成，已为你接上；你的消息已保留在输入框。",
       process: {
         processLabel: "过程",
         understanding: "准备中",

@@ -217,6 +217,7 @@ export function ConversationSidebar({
                       >
                         <button
                           onClick={() => onSelect(conv.id)}
+                          data-conversation-id={conv.id}
                           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
                         >
                           <MessageSquare

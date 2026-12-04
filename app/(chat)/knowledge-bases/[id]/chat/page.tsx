@@ -7,12 +7,14 @@ import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { ArrowDown, ArrowLeft, Database, FlaskConical, Loader2 } from "lucide-react"
 import { BrandLogo } from "@/components/brand-logo"
 import { ChatInput } from "@/components/chat/chat-input"
+import { ConnectionStatus } from "@/components/chat/connection-status"
 import { ConversationSidebar } from "@/components/chat/conversation-sidebar"
 import { EmptyState } from "@/components/empty-state"
 import { KnowledgePanel } from "@/components/chat/knowledge-panel"
 import { SettingsMenu } from "@/components/settings-menu"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { toast } from "@/components/ui/use-toast"
 import { useIsMobile } from "@/components/ui/use-mobile"
 import { httpClient } from "@/lib/http/client"
 import { useChatStream } from "@/lib/hooks/use-chat-stream"
@@ -122,7 +124,9 @@ export default function ChatPage() {
     citationsMap,
     retrievedChunksMap,
     progressMap,
+    connection,
     handleStop,
+    manualReconnect,
     sendMessage,
     regenerateFrom,
     skipNextHydration,
@@ -380,8 +384,13 @@ export default function ChatPage() {
     const convId = await ensureConversation()
     if (!convId) return
     setInput("")
-    void sendMessage(nextInput, convId)
-  }, [ensureConversation, input, isLoading, sendMessage])
+    const result = await sendMessage(nextInput, convId)
+    if (result === "active_run_exists") {
+      // Not sent: another answer is still generating here. Keep the text.
+      setInput((current) => current || nextInput)
+      toast({ description: t.activeRunExists })
+    }
+  }, [ensureConversation, input, isLoading, sendMessage, t.activeRunExists])
 
   const handleSuggestionClick = useCallback(
     async (text: string) => {
@@ -482,6 +491,9 @@ export default function ChatPage() {
       progressMap={progressMap}
       onRegenerate={regenerateFrom}
     />
+  )
+  const connectionStatusEl = (
+    <ConnectionStatus connection={connection} onReconnect={manualReconnect} t={t} />
   )
 
   const emptyStateEl = (
@@ -596,7 +608,7 @@ export default function ChatPage() {
                       <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                     </div>
                   ) : hasMessages ? (
-                    <div className="px-4 py-5">{chatMessagesEl}</div>
+                    <div className="px-4 py-5">{chatMessagesEl}{connectionStatusEl}</div>
                   ) : (
                     emptyStateEl
                   )}
@@ -661,7 +673,7 @@ export default function ChatPage() {
                   ref={setContainerRef}
                   className="h-full overflow-y-auto overscroll-contain px-4 py-6 [-webkit-overflow-scrolling:touch] sm:px-6"
                 >
-                  <div className="mx-auto max-w-3xl w-full">{chatMessagesEl}</div>
+                  <div className="mx-auto max-w-3xl w-full">{chatMessagesEl}{connectionStatusEl}</div>
                 </div>
               ) : (
                 <div
