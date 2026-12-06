@@ -92,11 +92,12 @@ test.describe("Home page — create knowledge base", () => {
 
     await page.goto("/")
 
-    // Wait for KB grid to appear (contains the NewKBCard)
-    await expect(page.locator("main .grid")).toBeVisible()
+    // Wait for the KB grid to appear (contains the NewKBCard); scoped because
+    // the public catalog below renders its own grid.
+    await expect(page.locator("#my-knowledge-bases .grid")).toBeVisible()
 
     // The "New Collection" card in the grid
-    await page.locator("main .grid").getByRole("button", { name: /new collection/i }).click()
+    await page.locator("#my-knowledge-bases .grid").getByRole("button", { name: /new collection/i }).click()
 
     const dialog = page.getByRole("dialog")
     await expect(dialog).toBeVisible()
