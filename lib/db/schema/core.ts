@@ -8,6 +8,7 @@ import {
   timestamp,
   uuid,
   vector,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { users, workspaces } from './auth';
@@ -20,6 +21,12 @@ export const knowledgeBases = pgTable(
     workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     description: text('description'),
+    visibility: text('visibility').notNull().default('private'),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    clonedFromKnowledgeBaseId: uuid('cloned_from_knowledge_base_id').references(
+      (): AnyPgColumn => knowledgeBases.id,
+      { onDelete: 'set null' },
+    ),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -27,6 +34,14 @@ export const knowledgeBases = pgTable(
     index('kb_created_idx').on(table.createdAt.desc()),
     index('kb_user_idx').on(table.userId),
     index('kb_workspace_idx').on(table.workspaceId),
+    index('kb_public_published_idx')
+      .on(table.publishedAt.desc())
+      .where(sql`${table.visibility} = 'public'`),
+    check('kb_visibility_check', sql`${table.visibility} in ('private', 'public')`),
+    check(
+      'kb_published_at_check',
+      sql`(${table.visibility} = 'public') = (${table.publishedAt} is not null)`,
+    ),
   ],
 );
 

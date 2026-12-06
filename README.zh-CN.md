@@ -151,6 +151,7 @@ Python 服务目前独立运行，Next.js 仍用 `pnpm dev` 启动。检索需�
 可选：
 - `RERANK_ENABLED=false` —— 关掉 rerank 阶段
 - `HYBRID_SEARCH_ENABLED=true` —— 用 RRF 把 pg_trgm 关键词腿融合进聊天召回（默认关闭；eval 显示当前数据集上无收益，见 ADR-010）
+- `SITE_ADMIN_EMAILS=a@x.com,b@y.com` —— 允许发布 / 取消发布公共知识库的账号（不设则谁都不能发布；见 ADR-016）
 
 > **Embedding 必须是 1536 维。** `chunks.embedding` 列是 `vector(1536)`，代码每次调用都会校验维度。
 
@@ -160,12 +161,12 @@ migrations 在 `db/migrations/` 下。迁移目标默认走名为 `knowflow-post
 
 ```bash
 make migrate     # 把 001_init … 014_managed_eval_datasets 跑到容器里
-make seed        # 固定 demo 账号 + 奥林匹斯双语知识库 + 内置评测集
+make seed        # demo 账号 + 奥林匹斯双语知识库 + 4 个公共示例知识库 + 内置评测集
 ```
 
 如果指向 Supabase / 远程 Postgres，跑 `make migrate-supabase`（用 `psql` 对 `DATABASE_URL` 应用同一批文件；migrations 幂等，可重复执行）。
 
-`make seed` 会向量化仓库内的 `sample.txt` / `sample-zh.txt`，并且只替换 `demo@knowflow.local`，不会清空其他账号。它还会创建内置评测集 `olympus` / `olympus-zh`——仅在同名评测集不存在时创建，已被编辑过的评测集绝不会被还原成模板。完成后会打印登录信息和固定 KB id；可用 `DEMO_SEED_EMAIL`、`DEMO_SEED_PASSWORD` 覆盖 demo 凭据。`pnpm seed:demo -- --dry-run` 只校验 fixture/chunk 数，不访问网络也不写数据库。
+`make seed` 会把仓库内的 `sample.txt` / `sample-zh.txt` 向量化进奥林匹斯知识库，并把 `tests/fixtures/public-kbs/` 下的虚构中文语料导入"KnowFlow 示例"工作区里的四个公共知识库（即首页对匿名访客展示的公共目录）。它原地刷新 `demo@knowflow.local` 和这些知识库：id 固定，只替换文件和文本块，因此公共库被克隆出去的副本不会丢失来源关联；不会动其他账号。它还会创建内置评测集 `olympus` / `olympus-zh`——仅在同名评测集不存在时创建，已被编辑过的评测集绝不会被还原成模板。完成后会打印登录信息和固定 KB id；可用 `DEMO_SEED_EMAIL`、`DEMO_SEED_PASSWORD` 覆盖 demo 凭据。`pnpm seed:demo -- --dry-run` 只校验 fixture/chunk 数，不访问网络也不写数据库。
 
 <div align="right">
 

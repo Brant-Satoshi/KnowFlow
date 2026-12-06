@@ -14,11 +14,16 @@ import { httpClient } from "@/lib/http/client"
 import type { AuthUser } from "@/lib/auth/users"
 
 const PUBLIC_PATHS = ["/login", "/register"]
+// Anonymous visitors may stay here (guest home with the public catalog, ADR-016).
+const ANONYMOUS_OK_PATHS = ["/"]
+
+/** /api/auth/me adds isSiteAdmin; login/register responses don't carry it. */
+export type SessionUser = AuthUser & { isSiteAdmin?: boolean }
 
 interface AuthContextType {
-  user: AuthUser | null
+  user: SessionUser | null
   isLoading: boolean
-  setUser: (user: AuthUser | null) => void
+  setUser: (user: SessionUser | null) => void
   refresh: () => Promise<void>
   logout: () => Promise<void>
 }
@@ -28,13 +33,13 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const router = useRouter()
   const pathname = usePathname()
-  const [user, setUser] = useState<AuthUser | null>(null)
+  const [user, setUser] = useState<SessionUser | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const bouncingRef = useRef(false)
 
   const refresh = useCallback(async () => {
     try {
-      const data = await httpClient.get<{ user: AuthUser | null }>("/api/auth/me")
+      const data = await httpClient.get<{ user: SessionUser | null }>("/api/auth/me")
       setUser(data.user)
     } catch {
       setUser(null)
@@ -68,7 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       bouncingRef.current = false
       return
     }
-    if (PUBLIC_PATHS.includes(pathname)) return
+    if (PUBLIC_PATHS.includes(pathname) || ANONYMOUS_OK_PATHS.includes(pathname)) return
     if (bouncingRef.current) return
     bouncingRef.current = true
     void logout()
