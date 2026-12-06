@@ -1,6 +1,7 @@
 import { success, error } from '@/lib/api/response';
 import { parseUuidParam, withAuth } from '@/lib/api/route';
-import { requireKnowledgeBaseAccess, requireWorkspaceAdmin } from '@/lib/authz/access';
+import { isSiteAdminEmail } from '@/lib/auth/site-admin';
+import { ForbiddenError, requireKnowledgeBaseAccess } from '@/lib/authz/access';
 import { setKnowledgeBaseVisibility } from '@/lib/db/knowledge-bases';
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -19,9 +20,16 @@ export const PATCH = withAuth(
       });
     }
 
-    // Tenancy gate first (cross-tenant → 404), then role gate (member → 403).
-    const kb = await requireKnowledgeBaseAccess(user.id, id);
-    await requireWorkspaceAdmin(user.id, kb.workspaceId, 'change knowledge base visibility');
+    // Tenancy gate first (cross-tenant → 404), then the site-admin gate (→ 403).
+    // Workspace roles don't grant publishing: only site admins curate the
+    // public catalog (ADR-016).
+    await requireKnowledgeBaseAccess(user.id, id);
+    if (!isSiteAdminEmail(user.email)) {
+      throw new ForbiddenError(
+        'Only site admins can change knowledge base visibility',
+        'SITE_ADMIN_REQUIRED',
+      );
+    }
 
     const knowledgeBase = await setKnowledgeBaseVisibility(id, user.id, visibility);
     if (!knowledgeBase) {

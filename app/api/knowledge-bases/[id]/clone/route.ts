@@ -1,7 +1,7 @@
 import { success, error } from '@/lib/api/response';
 import { parseUuidParam, withAuth } from '@/lib/api/route';
 import { requireWorkspaceRole } from '@/lib/authz/access';
-import { clonePublicKnowledgeBase } from '@/lib/db/knowledge-bases';
+import { clonePublicKnowledgeBase, findCloneInWorkspace } from '@/lib/db/knowledge-bases';
 import { isValidUuid } from '@/lib/validation';
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -26,6 +26,12 @@ export const POST = withAuth(
     // so an unpublish cannot race the copy.
     await requireWorkspaceRole(user.id, workspaceId);
 
+    // A repeat clone opens the copy the workspace already has (ADR-016).
+    const existing = await findCloneInWorkspace(id, workspaceId);
+    if (existing) {
+      return Response.json(success({ knowledgeBase: existing, existing: true }));
+    }
+
     const knowledgeBase = await clonePublicKnowledgeBase({
       sourceKnowledgeBaseId: id,
       userId: user.id,
@@ -34,6 +40,6 @@ export const POST = withAuth(
     if (!knowledgeBase) {
       return Response.json(error('Knowledge base not found'), { status: 404 });
     }
-    return Response.json(success({ knowledgeBase }), { status: 201 });
+    return Response.json(success({ knowledgeBase, existing: false }), { status: 201 });
   },
 );

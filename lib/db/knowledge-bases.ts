@@ -284,6 +284,28 @@ export async function setKnowledgeBaseVisibility(
   return rows[0] ? toKnowledgeBase(rows[0]) : undefined;
 }
 
+/**
+ * The workspace's existing clone of `sourceKnowledgeBaseId`, if any (newest
+ * first). Callers have already checked membership of `workspaceId`.
+ */
+export async function findCloneInWorkspace(
+  sourceKnowledgeBaseId: string,
+  workspaceId: string
+): Promise<KnowledgeBase | undefined> {
+  const [row] = await db
+    .select()
+    .from(knowledgeBases)
+    .where(
+      and(
+        eq(knowledgeBases.clonedFromKnowledgeBaseId, sourceKnowledgeBaseId),
+        eq(knowledgeBases.workspaceId, workspaceId)
+      )
+    )
+    .orderBy(desc(knowledgeBases.createdAt))
+    .limit(1);
+  return row ? toKnowledgeBase(row) : undefined;
+}
+
 export type ClonePublicKnowledgeBaseInput = {
   sourceKnowledgeBaseId: string;
   userId: string;

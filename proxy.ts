@@ -13,13 +13,16 @@ import { SESSION_COOKIE } from '@/lib/auth/cookie';
  * Only `lib/auth/cookie.ts` (pure constants) may be imported here.
  */
 const PUBLIC_PATHS = ['/login', '/register'];
+// Reachable without a session; unlike PUBLIC_PATHS, signed-in users stay here.
+// `/` renders the guest home (public catalog only) when anonymous — ADR-016.
+const ANONYMOUS_OK_PATHS = ['/'];
 
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const hasSession = Boolean(req.cookies.get(SESSION_COOKIE)?.value);
   const isPublic = PUBLIC_PATHS.includes(pathname);
 
-  if (!hasSession && !isPublic) {
+  if (!hasSession && !isPublic && !ANONYMOUS_OK_PATHS.includes(pathname)) {
     return NextResponse.redirect(new URL('/login', req.url));
   }
 
