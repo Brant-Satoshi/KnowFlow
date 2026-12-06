@@ -1,8 +1,8 @@
 "use client"
 
-import { useMemo } from "react"
+import { useMemo, Suspense } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
@@ -16,11 +16,22 @@ import { useErrorToast } from "@/lib/hooks/use-error-toast"
 import { useLanguage } from "@/lib/i18n/LanguageContext"
 import { useAuth } from "@/lib/auth/AuthContext"
 import { MIN_PASSWORD_LENGTH } from "@/lib/auth/validation"
-import type { AuthUser } from "@/lib/auth/users"
+import { safeNextPath } from "@/lib/auth/next-path"
 
+// useSearchParams needs a Suspense boundary for static prerendering.
 export default function RegisterPage() {
+  return (
+    <Suspense>
+      <RegisterPageForm />
+    </Suspense>
+  )
+}
+
+function RegisterPageForm() {
   const { authT } = useLanguage()
-  const { setUser } = useAuth()
+  const { refresh } = useAuth()
+  // Post-login destination, e.g. `/?clone=<id>` from a guest's "Clone" click.
+  const nextPath = safeNextPath(useSearchParams().get("next"))
   const router = useRouter()
   const errorToast = useErrorToast()
 
@@ -49,12 +60,13 @@ export default function RegisterPage() {
 
   const onSubmit = async (values: FormValues) => {
     try {
-      const data = await httpClient.post<{ user: AuthUser }>("/api/auth/register", {
+      await httpClient.post("/api/auth/register", {
         email: values.email,
         password: values.password,
       })
-      setUser(data.user)
-      router.push("/")
+      // refresh() (not the response body) so the session carries isSiteAdmin.
+      await refresh()
+      router.push(nextPath ?? "/")
     } catch (e) {
       const code = e instanceof HttpError ? (e.data as { code?: string })?.code : undefined
       errorToast(code === "EMAIL_TAKEN" ? authT.emailTaken : authT.genericError)
@@ -131,7 +143,7 @@ export default function RegisterPage() {
 
           <p className="mt-6 text-center text-sm text-muted-foreground">
             {authT.haveAccount}{" "}
-            <Link href="/login" className="cursor-pointer font-medium text-primary hover:underline">
+            <Link href={nextPath ? `/login?next=${encodeURIComponent(nextPath)}` : "/login"} className="cursor-pointer font-medium text-primary hover:underline">
               {authT.signInLink}
             </Link>
           </p>

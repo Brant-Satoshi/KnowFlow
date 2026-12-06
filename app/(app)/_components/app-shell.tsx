@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react"
 import { MobileNav } from "@/components/mobile-nav"
+import { useAuth } from "@/lib/auth/AuthContext"
 import { useLanguage } from "@/lib/i18n/LanguageContext"
 import { AppShellProvider } from "./app-shell-context"
 import { AppSidebar, AppSidebarNav } from "./app-sidebar"
@@ -14,6 +15,11 @@ import { AppSidebar, AppSidebarNav } from "./app-sidebar"
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const { home: t } = useLanguage()
+  const { user, isLoading } = useAuth()
+  // Anonymous visitors only reach `/` (guest home, ADR-016): no sidebar, which
+  // would fetch workspaces. Wait for the session probe so neither layout flashes.
+  if (isLoading) return <div className="min-h-screen bg-background" />
+  if (!user) return <div className="min-h-screen bg-background">{children}</div>
   return (
     <AppShellProvider>
       <div className="min-h-screen bg-background md:grid md:grid-cols-[232px_1fr]">

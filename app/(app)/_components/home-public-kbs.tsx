@@ -1,7 +1,8 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Copy, Loader2 } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { BadgeCheck, Copy, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -33,6 +34,7 @@ type HomeT = ReturnType<typeof useLanguage>["home"]
 export function PublicKnowledgeBases({
   t,
   language,
+  guest = false,
   workspaces,
   activeWorkspaceId,
   refreshToken,
@@ -40,6 +42,8 @@ export function PublicKnowledgeBases({
 }: {
   t: HomeT
   language: Language
+  /** Anonymous visitor: "Clone" sends them to sign in, then clones automatically. */
+  guest?: boolean
   workspaces: WorkspaceSummary[]
   activeWorkspaceId: string | null
   /** Bumped by the page after publish/unpublish so the catalog refetches. */
@@ -52,6 +56,7 @@ export function PublicKnowledgeBases({
   const [targetWorkspaceId, setTargetWorkspaceId] = useState("")
   const [isCloning, setIsCloning] = useState(false)
   const showErrorToast = useErrorToast()
+  const router = useRouter()
 
   useEffect(() => {
     let cancelled = false
@@ -74,6 +79,11 @@ export function PublicKnowledgeBases({
   }, [refreshToken])
 
   const openClone = (kb: PublicKnowledgeBase) => {
+    if (guest) {
+      // The signed-in home picks `?clone=` up after login/register (ADR-016).
+      router.push(`/login?next=${encodeURIComponent(`/?clone=${kb.id}`)}`)
+      return
+    }
     setCloneTarget(kb)
     // Scoped view → prefill that workspace; "All workspaces" → force an
     // explicit choice instead of silently picking a default.
@@ -84,10 +94,19 @@ export function PublicKnowledgeBases({
     if (!cloneTarget || !targetWorkspaceId) return
     setIsCloning(true)
     try {
-      const data = await httpClient.post<{ knowledgeBase: KnowledgeBase }>(
+      const data = await httpClient.post<{ knowledgeBase: KnowledgeBase; existing: boolean }>(
         `/api/knowledge-bases/${cloneTarget.id}/clone`,
         { workspaceId: targetWorkspaceId },
       )
+      if (data.existing) {
+        toast({
+          title: t.cloneExistingTitle,
+          description: t.cloneExistingDesc.replace("{name}", data.knowledgeBase.name),
+        })
+        setCloneTarget(null)
+        router.push(`/knowledge-bases/${data.knowledgeBase.id}/chat`)
+        return
+      }
       toast({
         title: t.cloneSuccessTitle,
         description: t.cloneSuccessDesc.replace("{name}", data.knowledgeBase.name),
@@ -147,6 +166,11 @@ export function PublicKnowledgeBases({
                   <p className="min-w-0 flex-1 truncate font-sans text-base font-semibold tracking-[-0.01em] text-foreground">
                     {kb.name}
                   </p>
+                  {/* Only site admins publish, so every catalog entry is official (ADR-016). */}
+                  <span className="flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                    <BadgeCheck className="size-3" />
+                    {t.officialBadge}
+                  </span>
                 </div>
 
                 <p className="flex-1 text-[13px] leading-relaxed text-muted-foreground">
