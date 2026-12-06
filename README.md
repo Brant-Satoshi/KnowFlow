@@ -151,6 +151,7 @@ Verify with `services/api/.venv/bin/python -m pytest services/api/test_mcp_serve
 Optional:
 - `RERANK_ENABLED=false` — disable the rerank step
 - `HYBRID_SEARCH_ENABLED=true` — fuse a pg_trgm keyword leg into chat recall via RRF (default off; the eval found no gain on the current dataset — see ADR-010)
+- `SITE_ADMIN_EMAILS=a@x.com,b@y.com` — accounts allowed to publish/unpublish public knowledge bases (unset: nobody can; see ADR-016)
 
 > **Embeddings must be 1536-dimensional.** The `chunks.embedding` column is `vector(1536)` and the code validates dimension on every call.
 
@@ -160,12 +161,12 @@ Migrations live in `db/migrations/`. Migration targets assume a local Docker Pos
 
 ```bash
 make migrate     # runs 001_init … 014_managed_eval_datasets against the container
-make seed        # deterministic demo account + bilingual Olympus KB + built-in eval datasets
+make seed        # demo account + bilingual Olympus KB + 4 public showcase KBs + built-in eval datasets
 ```
 
 If you're pointing at Supabase / a remote Postgres, run `make migrate-supabase` (applies the same files via `psql` against `DATABASE_URL`; migrations are idempotent).
 
-`make seed` embeds the tracked `sample.txt` / `sample-zh.txt` fixtures and replaces only `demo@knowflow.local`; it never clears other accounts. It also creates the built-in `olympus` / `olympus-zh` eval datasets, but only when a dataset of that name is absent — an edited dataset is never restored to the template. It prints the login and fixed KB id when complete. Override the demo credentials with `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`. Use `pnpm seed:demo -- --dry-run` to verify fixture/chunk counts without network or database writes.
+`make seed` embeds the tracked `sample.txt` / `sample-zh.txt` fixtures into the Olympus KB, and the fictional Chinese corpora in `tests/fixtures/public-kbs/` into four public KBs in a "KnowFlow 示例" workspace (the public catalog shown to anonymous visitors on `/`). It refreshes `demo@knowflow.local` and those KBs in place — fixed ids, files and chunks replaced — so clones of the public KBs keep their lineage; it never touches other accounts. It also creates the built-in `olympus` / `olympus-zh` eval datasets, but only when a dataset of that name is absent — an edited dataset is never restored to the template. It prints the login and fixed KB id when complete. Override the demo credentials with `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`. Use `pnpm seed:demo -- --dry-run` to verify fixture/chunk counts without network or database writes.
 
 <div align="right">
 

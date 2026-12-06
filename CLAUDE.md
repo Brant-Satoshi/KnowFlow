@@ -14,7 +14,7 @@ pnpm build        # production build + type-check
 pnpm lint         # ESLint
 pnpm test:e2e     # Playwright end-to-end tests
 pnpm test:unit    # node:test via tsx (lib/**/*.test.ts)
-pnpm seed:demo    # idempotent demo login + indexed bilingual KB + built-in eval datasets
+pnpm seed:demo    # idempotent demo login + indexed bilingual KB + 4 public showcase KBs + built-in eval datasets
 pnpm eval:hybrid-ab -- --knowledge-base-id=<uuid> --dataset-id=<uuid>  # vector vs hybrid A/B
 pnpm eval:refusal   -- --knowledge-base-id=<uuid> --dataset-id=<uuid>  # rerank-score floor calibration (ADR-011)
 ```
@@ -26,7 +26,7 @@ Unit tests run on Node's built-in runner (no extra dependency); `pnpm build` sti
 Next.js App Router RAG chat app. PostgreSQL + pgvector for vector storage.
 
 **Routes (do not add others)**
-- `/` — home: Knowledge Base list (CRUD), workspace switcher / members / join dialogs
+- `/` — home: Knowledge Base list (CRUD), workspace switcher / members / join dialogs; anonymous visitors get the guest home (public catalog only — ADR-016)
 - `/knowledge-bases/[id]/chat` — RAG chat scoped to a KB
 - `/eval` — evaluation
 - `/login`, `/register` — authentication
@@ -35,6 +35,7 @@ Next.js App Router RAG chat app. PostgreSQL + pgvector for vector storage.
 - Session-cookie auth: `lib/auth/*` (sessions, cookie, password, current-user); endpoints under `/api/auth/*` (register/login/logout/me).
 - Every knowledge base belongs to a workspace. Access is enforced by the guards in `lib/authz/access.ts` (`requireKnowledgeBaseAccess`, `requireConversationAccess`, `requireFileAccess`, `requireEvalRunAccess`, `requireWorkspaceRole`) — every API route touching KB-scoped data must go through them; cross-tenant access returns 404, anonymous 401.
 - Workspace membership/invite/join/leave endpoints live under `/api/workspaces/*`. Roles: owner / admin / member (each workspace has exactly one owner).
+- Public knowledge bases (ADR-016) are the one deliberate cross-tenant path: `GET /api/knowledge-bases/public` is anonymous, clone (`POST /api/knowledge-bases/[id]/clone`) filters on `visibility='public'` itself, and only site admins (`SITE_ADMIN_EMAILS`, `lib/auth/site-admin.ts`) may publish. `requireKnowledgeBaseAccess` is never loosened for them; asking a public KB means cloning it first. Post-login redirects go through `safeNextPath` (`lib/auth/next-path.ts`).
 
 **RAG pipeline** (per chat request at `app/api/chat/stream/route.ts`; retrieval stages shared with the eval runner via `lib/rag/retrieve.ts`, params centralized in its exported `RETRIEVAL` config):
 1. Embed the user query + vector search top-20 chunks (`RETRIEVAL.maxDistance` = 1.0, i.e. no distance cutoff in practice — distance doesn't encode answerability: subject-less answerable questions sit farther than off-topic ones), optionally narrowed by a `RetrievalFilter` (`fileIds` / `fileTypes` / `titleQuery`; type in `lib/types.ts`, parsed via `parseRetrievalFilter` in `lib/validation.ts`) → `lib/rag/retrieve.ts` (`recallChunks`)
