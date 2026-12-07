@@ -128,6 +128,8 @@ export default function ChatPage() {
     handleStop,
     manualReconnect,
     sendMessage,
+    showPendingMessage,
+    dropPendingMessage,
     regenerateFrom,
     skipNextHydration,
   } = useChatStream({
@@ -381,25 +383,35 @@ export default function ChatPage() {
   const handleSubmit = useCallback(async () => {
     if (!input.trim() || isLoading || creatingConversationRef.current) return
     const nextInput = input
-    const convId = await ensureConversation()
-    if (!convId) return
+    // New chat: show the message now instead of after the conversation is created.
+    const pendingId = currentConversationId ? undefined : showPendingMessage(nextInput)
     setInput("")
-    const result = await sendMessage(nextInput, convId)
+    const convId = await ensureConversation()
+    if (!convId) {
+      if (pendingId) dropPendingMessage(pendingId)
+      setInput((current) => current || nextInput)
+      return
+    }
+    const result = await sendMessage(nextInput, convId, pendingId)
     if (result === "active_run_exists") {
       // Not sent: another answer is still generating here. Keep the text.
       setInput((current) => current || nextInput)
       toast({ description: t.activeRunExists })
     }
-  }, [ensureConversation, input, isLoading, sendMessage, t.activeRunExists])
+  }, [currentConversationId, dropPendingMessage, ensureConversation, input, isLoading, sendMessage, showPendingMessage, t.activeRunExists])
 
   const handleSuggestionClick = useCallback(
     async (text: string) => {
       if (isLoading || creatingConversationRef.current) return
+      const pendingId = currentConversationId ? undefined : showPendingMessage(text)
       const convId = await ensureConversation()
-      if (!convId) return
-      void sendMessage(text, convId)
+      if (!convId) {
+        if (pendingId) dropPendingMessage(pendingId)
+        return
+      }
+      void sendMessage(text, convId, pendingId)
     },
-    [ensureConversation, isLoading, sendMessage]
+    [currentConversationId, dropPendingMessage, ensureConversation, isLoading, sendMessage, showPendingMessage]
   )
 
   const isInitialLoading = isKnowledgeBaseLoading || isFilesLoading || conversationsLoading
