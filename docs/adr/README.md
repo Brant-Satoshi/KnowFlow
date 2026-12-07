@@ -24,3 +24,4 @@
 | [014](./014.ai-sdk-ui-message-stream.md) | 对话传输层改用 AI SDK UI Message Stream（数据 part + `useChat`），LLM 调用保持手写；部分取代 001 | 删掉自定义协议和 720 行客户端状态机、行为不变无需重跑 eval vs 暂不用 `streamText`，工具与可恢复流延后 |
 | [015](./015.in-process-resumable-stream.md) | 断线重连：生成与请求解绑，进程内注册表 + 重放缓冲，不用 Redis；修订 014 的可恢复流部分（未实施） | 零配置、断网/刷新后继续流式、停止与断线可区分 vs 绑定单进程部署，重启丢失进行中的生成 |
 | [016](./016.public-kb-clone-to-chat.md) | 公共知识库：目录匿名可浏览，只有站点管理员（`SITE_ADMIN_EMAILS`）能发布，克隆到自己的工作区后才能提问 | 不新增跨租户读取路径、不改会话表、目录内容可控 vs 提问前必须注册并克隆，副本不随源库更新 |
+| [017](./017.display-tools-generative-ui.md) | 展示工具渲染回答组件（Generative UI）：`streamText` + OpenRouter provider，单步、只做展示，新增 `messages.ui_parts`；取代 014 的手写 LLM 调用（部分实施：调用层 #87） | 带 schema 校验的组件、刷新后顺序不变、`content` 仍是完整文本 vs 新依赖 + 改表 + 默认模型改为付费 Haiku，eval runner 需改走工具路径 |

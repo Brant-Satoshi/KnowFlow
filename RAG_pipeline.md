@@ -180,11 +180,12 @@ const finalChunks = await selectFinalChunks(
   message,
   recalledChunks,
   'auto',
-  request.signal,
+  run.signal,
 );
 const prompt = buildPrompt(message, finalChunks);
 
-await streamLlmAnswer(send, prompt, request.signal, requestId, {
+// write：SDK 生成的回答 part 直接写进本次生成；send：done / error 等流水线事件
+await streamLlmAnswer({ send, write }, prompt, run.signal, requestId, {
   history,
   modelId,
   onComplete,
@@ -329,17 +330,18 @@ context 格式：
 
 ### 4.7 LLM 流式生成
 
-`streamLlmAnswer()` 调用 OpenRouter chat completions：
+`streamLlmAnswer()` 用 AI SDK 的 `streamText` + `@openrouter/ai-sdk-provider`（ADR-017）调用 OpenRouter chat completions，`maxRetries: 0`（一次回答只发一次请求）。回答的 part 由 `toUIMessageStream({ sendStart: false, sendFinish: false, sendReasoning: false })` 生成，过滤掉 step / error / abort 后写进本次生成；错误由路由按 `ChatErrorCode` 报告：
 
 ```typescript
-{
-  model: provider.model,
-  stream: true,
+streamText({
+  model: openrouter.chat(provider.model),
   messages: [
     ...history,
     { role: 'user', content: prompt },
   ],
-}
+  abortSignal: deadline.signal,
+  maxRetries: 0,
+})
 ```
 
 模型选择优先级：

@@ -399,7 +399,7 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 
 ### 8.2 LLM 超时 / 限流 / 服务不可用
 
-* `streamLlmAnswer` 检测 `!response.ok`：读取 body 后 `send('error', { requestId, status, error })`，**不抛**——避免 stream 半截断错。
+* 上游返回非 2xx 时，provider 抛出带 `statusCode` 的 `APICallError`；`streamLlmAnswer` 据此 `send('error', { requestId, status, code, message })`，**不抛**，也不入库。流式途中的失败（含 200 响应里的错误负载）则先保存已生成的部分，再抛给路由，按 `ChatErrorCode` 报告。
 * 客户端按 `error` 事件复位为 error 态，由用户决定重试。
 * 多 provider 的硬切换还没实现（只有"启动时按 priority 选第一个有 key 的"）。
 

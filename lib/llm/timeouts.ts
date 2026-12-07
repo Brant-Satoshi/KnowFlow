@@ -1,3 +1,5 @@
+import type { TextStreamPart, ToolSet } from 'ai';
+
 /**
  * Deadlines for every OpenRouter call. Without them a hung provider hangs the
  * request forever: the client's idle watchdog cannot save us, because the chat
@@ -77,4 +79,24 @@ export function withDeadline(
       signal?.removeEventListener('abort', onCallerAbort);
     },
   };
+}
+
+/**
+ * Whether a stream part is the model producing something — the only thing that
+ * may re-arm the chat stream's idle watchdog. Provider heartbeats never become
+ * parts at all; step bookkeeping and locally executed tool results do, and must
+ * not count, or a silent upstream would look alive while they flow.
+ */
+export function isModelOutput(part: TextStreamPart<ToolSet>): boolean {
+  switch (part.type) {
+    case 'text-delta':
+    case 'reasoning-delta':
+      return part.text.length > 0;
+    case 'tool-input-delta':
+      return part.delta.length > 0;
+    case 'tool-call':
+      return true;
+    default:
+      return false;
+  }
 }

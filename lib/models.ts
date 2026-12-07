@@ -23,6 +23,8 @@ function getOpenRouterBaseUrl(): string {
 
 export interface ChatProviderConfig {
   url: string;
+  /** OpenRouter API root, for the AI SDK provider (which appends the path itself). */
+  baseUrl: string;
   apiKey: string;
   model: string;
 }
@@ -30,6 +32,7 @@ export interface ChatProviderConfig {
 export function resolveChatProvider(modelId?: string): ChatProviderConfig {
   return {
     url: new URL('chat/completions', `${getOpenRouterBaseUrl()}/`).toString(),
+    baseUrl: getOpenRouterBaseUrl(),
     apiKey: getOpenRouterApiKey(),
     model: modelId ?? readEnv('OPENROUTER_CHAT_MODEL') ?? DEFAULT_CHAT_MODEL_ID,
   };

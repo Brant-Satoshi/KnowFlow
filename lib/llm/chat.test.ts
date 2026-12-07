@@ -5,18 +5,32 @@ import { mock, test, type Mock } from 'node:test';
 // so no test ever reaches the network.
 process.env.OPENROUTER_API_KEY = 'test-key';
 
+import type { UIMessageChunk } from 'ai';
 import { streamLlmAnswer } from './chat';
 import { classifyChatError } from './errors';
 
 type Sent = { event: string; data: Record<string, unknown> };
 
+/** The sink streamLlmAnswer writes to: SDK UI chunks plus the pipeline's own events. */
 function collector() {
   const sent: Sent[] = [];
+  const chunks: UIMessageChunk[] = [];
   return {
     sent,
-    send: (event: string, data: unknown) => {
-      sent.push({ event, data: data as Record<string, unknown> });
+    chunks,
+    sink: {
+      send: (event: string, data: unknown) => {
+        sent.push({ event, data: data as Record<string, unknown> });
+      },
+      write: (chunk: UIMessageChunk) => {
+        chunks.push(chunk);
+      },
     },
+    /** The answer text as the client would assemble it from text-delta chunks. */
+    text: () =>
+      chunks
+        .filter((c): c is Extract<UIMessageChunk, { type: 'text-delta' }> => c.type === 'text-delta')
+        .map((c) => c.delta),
   };
 }
 
@@ -71,7 +85,7 @@ test('a stream that responds and then never produces output times out', async ()
 
   await assert.rejects(
     () =>
-      streamLlmAnswer(c.send as never, 'prompt', new AbortController().signal, 'req-1', {
+      streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-1', {
         timeouts: { connectMs: 5_000, streamIdleMs: 60 },
         onComplete: (text) => {
           persisted.push(text);
@@ -108,7 +122,7 @@ test('upstream heartbeat comments do NOT reset the idle watchdog', async () => {
 
   await assert.rejects(
     () =>
-      streamLlmAnswer(c.send as never, 'prompt', new AbortController().signal, 'req-2', {
+      streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-2', {
         timeouts: { connectMs: 5_000, streamIdleMs: 80 },
       }),
     (err: unknown) => {
@@ -117,7 +131,7 @@ test('upstream heartbeat comments do NOT reset the idle watchdog', async () => {
     },
   );
 
-  assert.equal(c.sent.some((s) => s.event === 'token'), false);
+  assert.deepEqual(c.text(), []);
 });
 
 test('a stall mid-answer keeps the partial text and reports a timeout', async () => {
@@ -132,7 +146,7 @@ test('a stall mid-answer keeps the partial text and reports a timeout', async ()
 
   await assert.rejects(
     () =>
-      streamLlmAnswer(c.send as never, 'prompt', new AbortController().signal, 'req-3', {
+      streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-3', {
         timeouts: { connectMs: 5_000, streamIdleMs: 60 },
         onComplete: (text) => {
           persisted.push(text);
@@ -144,10 +158,7 @@ test('a stall mid-answer keeps the partial text and reports a timeout', async ()
     },
   );
 
-  assert.deepEqual(
-    c.sent.filter((s) => s.event === 'token').map((s) => s.data.delta),
-    ['The lead ', 'researcher is'],
-  );
+  assert.deepEqual(c.text(), ['The lead ', 'researcher is']);
   assert.deepEqual(persisted, ['The lead researcher is']);
 });
 
@@ -169,25 +180,30 @@ test('output keeps the watchdog alive across a slow stream', async () => {
 
   const c = collector();
 
-  await streamLlmAnswer(c.send as never, 'prompt', new AbortController().signal, 'req-4', {
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-4', {
     timeouts: { connectMs: 5_000, streamIdleMs: 100 },
   });
 
-  assert.equal(
-    c.sent
-      .filter((s) => s.event === 'token')
-      .map((s) => s.data.delta)
-      .join(''),
-    'slow but alive',
-  );
+  assert.equal(c.text().join(''), 'slow but alive');
   assert.equal(c.sent.at(-1)?.event, 'done');
+  // The route owns start/finish and error reporting; the SDK only supplies the
+  // answer's parts, opened and closed.
+  const types = c.chunks.map((ch) => ch.type);
+  assert.equal(types.includes('start'), false);
+  assert.equal(types.includes('finish'), false);
+  assert.equal(types.includes('error'), false);
+  // Same parts on the wire as before the SDK: no step bookkeeping.
+  assert.equal(types.includes('start-step'), false);
+  assert.equal(types.includes('finish-step'), false);
+  assert.ok(types.indexOf('text-start') < types.indexOf('text-delta'));
+  assert.ok(types.indexOf('text-delta') < types.lastIndexOf('text-end'));
 });
 
 test('a rate-limited upstream is reported as rate_limited, not a raw 429', async () => {
-  fakeFetch(() => {}, { status: 429, body: { error: { message: 'rate limit exceeded' } } });
+  const fetchMock = fakeFetch(() => {}, { status: 429, body: { error: { message: 'rate limit exceeded' } } });
 
   const c = collector();
-  await streamLlmAnswer(c.send as never, 'prompt', new AbortController().signal, 'req-5');
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-5');
 
   const error = c.sent.find((s) => s.event === 'error');
   assert.ok(error);
@@ -197,13 +213,84 @@ test('a rate-limited upstream is reported as rate_limited, not a raw 429', async
   // the client turns into a sentence.
   assert.equal(error.data.message, 'rate limit exceeded');
   assert.equal(c.sent.some((s) => s.event === 'done'), false);
+  // No silent retries: one request, one answer, the same as before the SDK.
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(c.chunks.some((ch) => ch.type === 'error'), false);
 });
 
 test('an upstream outage is reported as llm_unavailable', async () => {
   fakeFetch(() => {}, { status: 503, body: { error: { message: 'no instances available' } } });
 
   const c = collector();
-  await streamLlmAnswer(c.send as never, 'prompt', new AbortController().signal, 'req-6');
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-6');
 
   assert.equal(c.sent.find((s) => s.event === 'error')?.data.code, 'llm_unavailable');
+});
+
+test('stopping mid-answer saves the partial text and is not a timeout', async () => {
+  const stop = new AbortController();
+  fakeFetch((controller) => {
+    controller.enqueue(sseData('Half an '));
+    controller.enqueue(sseData('answer'));
+    setTimeout(() => stop.abort(new DOMException('stopped', 'AbortError')), 20);
+  });
+
+  const c = collector();
+  const persisted: string[] = [];
+
+  await assert.rejects(
+    () =>
+      streamLlmAnswer(c.sink, 'prompt', stop.signal, 'req-7', {
+        timeouts: { connectMs: 5_000, streamIdleMs: 5_000 },
+        onComplete: (text) => {
+          persisted.push(text);
+        },
+      }),
+    (err: unknown) => {
+      assert.notEqual(classifyChatError(err), 'timeout');
+      return true;
+    },
+  );
+
+  assert.deepEqual(persisted, ['Half an answer']);
+  assert.equal(c.sent.some((s) => s.event === 'done'), false);
+  assert.equal(c.chunks.some((ch) => ch.type === 'abort' || ch.type === 'error'), false);
+  // The partial answer's text part is still closed, so the client (and a
+  // replay after reconnect) doesn't leave it stuck in 'streaming'.
+  const types = c.chunks.map((ch) => ch.type);
+  assert.ok(types.lastIndexOf('text-delta') < types.lastIndexOf('text-end'));
+});
+
+test('an error payload inside a 200 stream fails the turn but keeps the partial text', async () => {
+  // OpenRouter can report a provider failure mid-stream as a data payload.
+  // The hand-written parser used to skip it and finish normally; now it ends
+  // the turn as an error, after saving what was already streamed.
+  fakeFetch((controller) => {
+    controller.enqueue(sseData('Partial '));
+    controller.enqueue(
+      encoder.encode(`data: ${JSON.stringify({ error: { message: 'Provider returned error', code: 502 } })}\n\n`),
+    );
+    controller.close();
+  });
+
+  const c = collector();
+  const persisted: string[] = [];
+
+  await assert.rejects(
+    () =>
+      streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-8', {
+        onComplete: (text) => {
+          persisted.push(text);
+        },
+      }),
+    (err: unknown) => {
+      assert.equal(classifyChatError(err), 'llm_error');
+      return true;
+    },
+  );
+
+  assert.deepEqual(persisted, ['Partial ']);
+  assert.equal(c.sent.some((s) => s.event === 'done'), false);
+  const types = c.chunks.map((ch) => ch.type);
+  assert.ok(types.lastIndexOf('text-delta') < types.lastIndexOf('text-end'));
 });
