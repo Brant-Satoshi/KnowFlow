@@ -1,8 +1,9 @@
 import { Chunk } from "../types";
 import { isConversationSummaryQuery, isSummaryQuery } from '../validation';
 import { resolveChatProvider } from '../models';
+import { KIMI_CHAT_MODEL_ID } from './catalog';
 import { classifyUpstreamStatus } from './errors';
-import { extractUpstreamMessage, openRouterFetch, readJsonSafe } from './openrouter';
+import { extractUpstreamMessage, postJson, readJsonSafe } from './http';
 import { LLM_TIMEOUTS, withDeadline } from './timeouts';
 import {
   buildConversationSummaryPrompt,
@@ -101,9 +102,14 @@ export async function streamLlmAnswer(
   );
 
   try {
-    const response = await openRouterFetch(
+    const response = await postJson(
       provider,
-      { model: provider.model, stream: true, messages: llmMessages },
+      {
+        model: provider.model,
+        stream: true,
+        messages: llmMessages,
+        reasoning_effort: provider.reasoningEffort,
+      },
       deadline.signal,
     );
 
@@ -253,9 +259,14 @@ export async function generateAnswer(
   );
 
   try {
-    const response = await openRouterFetch(
+    const response = await postJson(
       provider,
-      { model: provider.model, stream: false, messages: [{ role: 'user', content: prompt }] },
+      {
+        model: provider.model,
+        stream: false,
+        messages: [{ role: 'user', content: prompt }],
+        reasoning_effort: provider.reasoningEffort,
+      },
       deadline.signal,
     );
 
@@ -277,9 +288,12 @@ const TITLE_MAX_CHARS = 60;
 
 export async function generateConversationTitle(
   userMessage: string,
-  signal?: AbortSignal,
+  options?: GenerateAnswerOptions,
 ): Promise<string | null> {
-  const raw = await generateAnswer(buildTitlePrompt(userMessage), { signal });
+  const raw = await generateAnswer(buildTitlePrompt(userMessage), {
+    signal: options?.signal,
+    modelId: options?.modelId === KIMI_CHAT_MODEL_ID ? options.modelId : undefined,
+  });
   const cleaned = raw
     .trim()
     .split('\n')[0]

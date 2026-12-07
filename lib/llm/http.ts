@@ -1,16 +1,16 @@
 /**
- * Shared OpenRouter HTTP plumbing for embeddings, rerank, and chat calls.
+ * Shared JSON HTTP plumbing for embeddings, rerank, and chat calls.
  * Callers own success/error semantics (throw vs fallback vs stream); this
  * module only unifies the request shape and error-message extraction.
  */
 
-export interface OpenRouterEndpoint {
+export interface LlmEndpoint {
   url: string;
   apiKey: string;
 }
 
-export function openRouterFetch(
-  endpoint: OpenRouterEndpoint,
+export function postJson(
+  endpoint: LlmEndpoint,
   body: unknown,
   signal?: AbortSignal,
 ): Promise<Response> {

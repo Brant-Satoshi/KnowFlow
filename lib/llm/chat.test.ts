@@ -5,7 +5,8 @@ import { mock, test, type Mock } from 'node:test';
 // so no test ever reaches the network.
 process.env.OPENROUTER_API_KEY = 'test-key';
 
-import { streamLlmAnswer } from './chat';
+import { KIMI_CHAT_MODEL_ID } from './catalog';
+import { generateConversationTitle, streamLlmAnswer } from './chat';
 import { classifyChatError } from './errors';
 
 type Sent = { event: string; data: Record<string, unknown> };
@@ -206,4 +207,57 @@ test('an upstream outage is reported as llm_unavailable', async () => {
   await streamLlmAnswer(c.send as never, 'prompt', new AbortController().signal, 'req-6');
 
   assert.equal(c.sent.find((s) => s.event === 'error')?.data.code, 'llm_unavailable');
+});
+
+test('Kimi streams replies and generates titles directly with only the Kimi key', async (t) => {
+  const env = process.env;
+  t.after(() => { process.env = env; });
+  process.env = { ...env, KIMI_API_KEY: 'kimi-test-key' };
+  delete process.env.OPENROUTER_API_KEY;
+  delete process.env.KIMI_BASE_URL;
+
+  const endpoint = 'https://api.moonshot.cn/v1/chat/completions';
+  const request = mock.method(globalThis, 'fetch', async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    if (body.stream) {
+      const events = [
+        { choices: [{ delta: { reasoning_content: 'internal reasoning' } }] },
+        { choices: [{ delta: { content: 'Kimi answer' } }] },
+      ];
+      return new Response(events.map((event) => 'data: ' + JSON.stringify(event) + '\n\n').join('')
+        + 'data: [DONE]\n\n');
+    }
+    return Response.json({ choices: [{ message: { content: 'Kimi title' } }] });
+  });
+
+  const c = collector();
+  const history = [{ role: 'assistant' as const, content: 'Earlier answer' }];
+  const signal = new AbortController().signal;
+  const persisted: string[] = [];
+  await streamLlmAnswer(c.send, 'Follow-up', signal, 'req-kimi', {
+    history,
+    modelId: KIMI_CHAT_MODEL_ID,
+    onComplete: (answer) => { persisted.push(answer); },
+  });
+  const title = await generateConversationTitle('First question', { modelId: KIMI_CHAT_MODEL_ID, signal });
+
+  assert.deepEqual(c.sent, [
+    { event: 'token', data: { delta: 'Kimi answer' } },
+    { event: 'done', data: { requestId: 'req-kimi' } },
+  ]);
+  assert.deepEqual(persisted, ['Kimi answer']);
+  assert.equal(title, 'Kimi title');
+  assert.equal(request.mock.callCount(), 2);
+
+  const bodies = request.mock.calls.map(({ arguments: [url, init] }) => {
+    assert.equal(url, endpoint);
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer kimi-test-key');
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, KIMI_CHAT_MODEL_ID);
+    assert.equal(body.reasoning_effort, 'low');
+    return body;
+  });
+  assert.equal(bodies[0].stream, true);
+  assert.deepEqual(bodies[0].messages, [...history, { role: 'user', content: 'Follow-up' }]);
+  assert.equal(bodies[1].stream, false);
 });
