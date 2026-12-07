@@ -19,6 +19,8 @@ Next.js App Router RAG/chat application using PostgreSQL + pgvector.
 
 ## Development
 
+Follow the [worktree workflow](docs/claude/WORKFLOW.md#worktree-与代码审查) when choosing a task checkout, syncing a branch, reviewing changes, or retiring a worktree.
+
 ```sh
 pnpm dev
 pnpm build         # production build, including type-check

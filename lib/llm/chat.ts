@@ -3,9 +3,9 @@ import { APICallError, stepCountIs, streamText, type ToolSet, type UIMessageChun
 import { Chunk } from "../types";
 import { isConversationSummaryQuery, isSummaryQuery } from '../validation';
 import { resolveChatProvider } from '../models';
-import { chatModelSupportsTools } from './catalog';
+import { chatModelSupportsTools, KIMI_CHAT_MODEL_ID } from './catalog';
 import { classifyUpstreamStatus } from './errors';
-import { extractUpstreamMessage, openRouterFetch, readJsonSafe } from './openrouter';
+import { extractUpstreamMessage, postJson, readJsonSafe } from './http';
 import { isModelOutput, LLM_TIMEOUTS, withDeadline } from './timeouts';
 import { DISPLAY_TOOL_GUIDANCE } from './tools/show-comparison';
 import {
@@ -135,6 +135,9 @@ export async function streamLlmAnswer(
   const openrouter = createOpenRouter({
     apiKey: provider.apiKey,
     baseURL: provider.baseUrl,
+    // Moonshot (Kimi) speaks the same chat-completions wire format; its
+    // reasoning knob is a top-level body field the provider doesn't model.
+    extraBody: provider.reasoningEffort ? { reasoning_effort: provider.reasoningEffort } : undefined,
     // Resolved per call (tests mock the global), and the one place that sees
     // the headers land.
     fetch: async (input, init) => {
@@ -312,9 +315,14 @@ export async function generateAnswer(
   );
 
   try {
-    const response = await openRouterFetch(
+    const response = await postJson(
       provider,
-      { model: provider.model, stream: false, messages: [{ role: 'user', content: prompt }] },
+      {
+        model: provider.model,
+        stream: false,
+        messages: [{ role: 'user', content: prompt }],
+        reasoning_effort: provider.reasoningEffort,
+      },
       deadline.signal,
     );
 
@@ -336,9 +344,12 @@ const TITLE_MAX_CHARS = 60;
 
 export async function generateConversationTitle(
   userMessage: string,
-  signal?: AbortSignal,
+  options?: GenerateAnswerOptions,
 ): Promise<string | null> {
-  const raw = await generateAnswer(buildTitlePrompt(userMessage), { signal });
+  const raw = await generateAnswer(buildTitlePrompt(userMessage), {
+    signal: options?.signal,
+    modelId: options?.modelId === KIMI_CHAT_MODEL_ID ? options.modelId : undefined,
+  });
   const cleaned = raw
     .trim()
     .split('\n')[0]
