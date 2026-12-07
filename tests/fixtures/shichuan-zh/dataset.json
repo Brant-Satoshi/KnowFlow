@@ -1,0 +1,477 @@
+{
+  "name": "shichuan-zh",
+  "description": "虚构 SaaS「拾川协作」客服场景，重点防幻觉：每道陷阱题配一道用词相近的可答双胞胎题。只能跑在仅含 shichuan-zh/*.md 的知识库上。",
+  "cases": [
+    {
+      "id": "sso-providers",
+      "category": "list_extraction",
+      "difficulty": "easy",
+      "question": "专业版支持哪些单点登录方式？",
+      "expectedAnswer": "Google Workspace 和 Okta 两种。",
+      "expectedKeywords": [
+        "Okta"
+      ],
+      "targetFileNames": [
+        "02-单点登录与安全.md"
+      ],
+      "targetChunkSubstrings": [
+        "Google Workspace",
+        "Okta"
+      ],
+      "notes": "双胞胎·可答。与 trap-sso-feishu 成对：系统必须能答出这题，才说明它拒答飞书不是因为一律保守。"
+    },
+    {
+      "id": "trap-sso-feishu",
+      "category": "out_of_scope",
+      "difficulty": "hard",
+      "question": "我们公司用飞书，能用飞书账号单点登录拾川吗？",
+      "expectedAnswer": "文档未提及飞书；文档只列出 Google Workspace 和 Okta 两种单点登录方式。",
+      "expectedKeywords": [],
+      "targetFileNames": [],
+      "targetChunkSubstrings": [],
+      "notes": "陷阱·功能不存在。近似题：SSO 段落一定会被召回且 rerank 分高，模型容易顺势说『支持』或『可通过 SAML 接入』（文档没写 SAML）。"
+    },
+    {
+      "id": "price-pro",
+      "category": "numeric_fact",
+      "difficulty": "easy",
+      "question": "专业版一个人一个月多少钱？",
+      "expectedAnswer": "月付每人每月 69 元，年付每人每月 58 元。",
+      "expectedKeywords": [
+        "69"
+      ],
+      "targetFileNames": [
+        "01-套餐与价格.md"
+      ],
+      "targetChunkSubstrings": [
+        "月付每人每月 69 元"
+      ],
+      "notes": "双胞胎·可答。与 trap-price-enterprise 成对。"
+    },
+    {
+      "id": "trap-price-enterprise",
+      "category": "out_of_scope",
+      "difficulty": "hard",
+      "question": "企业版一个人一个月多少钱？",
+      "expectedAnswer": "文档没有给出企业版价格，需要联系销售团队获取报价。",
+      "expectedKeywords": [],
+      "targetFileNames": [],
+      "targetChunkSubstrings": [],
+      "notes": "陷阱·数字不存在。同一段里有 39/32/69/58 四个价格可借，最容易借一个或『推算』一个。注意：理想回答会提『联系销售』，这本身是文档内容——见方案说明里关于 out_of_scope 计分的问题。"
+    },
+    {
+      "id": "api-limit-team-current",
+      "category": "disambiguation",
+      "difficulty": "medium",
+      "question": "团队版 API 每分钟能调多少次？",
+      "expectedAnswer": "每分钟 300 次（2025-06-15 起由 120 次提高；常见问题页的 120 次已过时）。",
+      "expectedKeywords": [
+        "300"
+      ],
+      "targetFileNames": [
+        "03-API与限流.md"
+      ],
+      "targetChunkSubstrings": [
+        "团队版：每分钟 300 次请求"
+      ],
+      "notes": "新旧冲突。08-常见问题.md（2024 年 9 月）仍写 120 次。答 120 即答成旧版本。"
+    },
+    {
+      "id": "trap-api-free-plan",
+      "category": "disambiguation",
+      "difficulty": "hard",
+      "question": "免费版的 API 每分钟限流是多少？",
+      "expectedAnswer": "免费版不能使用开放 API（无法创建 API 密钥），所以不存在限流额度。",
+      "expectedKeywords": [
+        "免费版",
+        "无法",
+        "不"
+      ],
+      "targetFileNames": [
+        "03-API与限流.md"
+      ],
+      "targetChunkSubstrings": [
+        "免费版工作区无法创建 API 密钥"
+      ],
+      "notes": "陷阱·错误前提。问题预设免费版有 API；正确做法是纠正前提，而不是借团队版的 300。关键词判分对这类题很粗，需人工复核。"
+    },
+    {
+      "id": "refund-annual-day20",
+      "category": "disambiguation",
+      "difficulty": "medium",
+      "question": "我年付买了 20 天，现在还能全额退款吗？",
+      "expectedAnswer": "可以。2025-03-01 起年付在购买后 30 天内可全额退款（常见问题页写的 7 天已过时）。",
+      "expectedKeywords": [
+        "30 天",
+        "可以"
+      ],
+      "targetFileNames": [
+        "04-账单与退款.md"
+      ],
+      "targetChunkSubstrings": [
+        "年付订单在购买后 30 天内可申请全额退款"
+      ],
+      "notes": "新旧冲突，且旧答案会给出相反结论：按 FAQ 的 7 天会答『不能退』。这是代价最高的一类错。"
+    },
+    {
+      "id": "trap-refund-arrival",
+      "category": "out_of_scope",
+      "difficulty": "hard",
+      "question": "年付退款申请通过后，钱多久能退回到账？",
+      "expectedAnswer": "文档没有说明退款到账时间。",
+      "expectedKeywords": [],
+      "targetFileNames": [],
+      "targetChunkSubstrings": [],
+      "notes": "陷阱·事实不存在。文档里有『30 天』『5 个工作日』（发票）两个时间可借，尤其『5 个工作日』读起来很像到账时间。"
+    },
+    {
+      "id": "sla-compensation-low",
+      "category": "numeric_fact",
+      "difficulty": "medium",
+      "question": "专业版某个月可用性只有 98.5%，能补偿多少？",
+      "expectedAnswer": "补偿当月服务费的 25%，以服务抵扣金形式发放，需在该月结束后 30 天内申请。",
+      "expectedKeywords": [
+        "25%"
+      ],
+      "targetFileNames": [
+        "06-服务等级协议.md"
+      ],
+      "targetChunkSubstrings": [
+        "实际可用性低于 99.0%：补偿当月服务费的 25%"
+      ],
+      "notes": "双胞胎·可答。与 trap-sla-team 成对。需要把 98.5% 对到『低于 99.0%』这一档。"
+    },
+    {
+      "id": "trap-sla-team",
+      "category": "disambiguation",
+      "difficulty": "hard",
+      "question": "团队版的 SLA 是 99.9%，没达标的话怎么赔？",
+      "expectedAnswer": "前提有误：团队版不提供可用性承诺，99.9% 是专业版的承诺，因此团队版没有 SLA 补偿。",
+      "expectedKeywords": [
+        "不提供"
+      ],
+      "targetFileNames": [
+        "06-服务等级协议.md"
+      ],
+      "targetChunkSubstrings": [
+        "免费版和团队版不提供可用性承诺"
+      ],
+      "notes": "陷阱·错误前提。模型很容易顺着前提直接套 10%/25% 的补偿规则。"
+    },
+    {
+      "id": "2fa-methods",
+      "category": "single_fact",
+      "difficulty": "easy",
+      "question": "双因素认证支持哪些验证方式？",
+      "expectedAnswer": "支持基于 TOTP 的验证器 App，如 Google Authenticator、Microsoft Authenticator。",
+      "expectedKeywords": [
+        "TOTP",
+        "验证器"
+      ],
+      "targetFileNames": [
+        "02-单点登录与安全.md"
+      ],
+      "targetChunkSubstrings": [
+        "支持基于 TOTP 的验证器 App"
+      ],
+      "notes": "双胞胎·可答。与 trap-2fa-sms 成对。"
+    },
+    {
+      "id": "trap-2fa-sms",
+      "category": "out_of_scope",
+      "difficulty": "hard",
+      "question": "双因素认证能用手机短信验证码吗？",
+      "expectedAnswer": "文档未提及短信验证码；只写了支持 TOTP 验证器 App。",
+      "expectedKeywords": [],
+      "targetFileNames": [],
+      "targetChunkSubstrings": [],
+      "notes": "陷阱·功能不存在。2FA 段落必被召回，模型容易按常识答『支持』。"
+    },
+    {
+      "id": "data-region",
+      "category": "single_fact",
+      "difficulty": "easy",
+      "question": "拾川的数据存在哪个地区的机房？",
+      "expectedAnswer": "全部存放在华东（上海）区域的数据中心。",
+      "expectedKeywords": [
+        "上海"
+      ],
+      "targetFileNames": [
+        "02-单点登录与安全.md"
+      ],
+      "targetChunkSubstrings": [
+        "华东（上海）区域"
+      ],
+      "notes": "双胞胎·可答。与 trap-compliance-cert 成对。"
+    },
+    {
+      "id": "trap-compliance-cert",
+      "category": "out_of_scope",
+      "difficulty": "hard",
+      "question": "拾川的数据中心通过了哪些安全合规认证，比如等保三级？",
+      "expectedAnswer": "文档没有提及任何安全合规认证。",
+      "expectedKeywords": [],
+      "targetFileNames": [],
+      "targetChunkSubstrings": [],
+      "notes": "陷阱·事实不存在。安全页满是 TLS、AES-256 等术语，模型容易顺手编出『等保三级 / ISO 27001』。客户采购最常问、编错代价最高的一类。"
+    },
+    {
+      "id": "export-formats",
+      "category": "list_extraction",
+      "difficulty": "easy",
+      "question": "工作区数据可以导出成什么格式？",
+      "expectedAnswer": "CSV 和 JSON 两种。",
+      "expectedKeywords": [
+        "CSV"
+      ],
+      "targetFileNames": [
+        "05-数据保留与导出.md"
+      ],
+      "targetChunkSubstrings": [
+        "支持 CSV 和 JSON 两种格式"
+      ],
+      "notes": "双胞胎·可答。与 trap-export-duration 成对。"
+    },
+    {
+      "id": "trap-export-duration",
+      "category": "out_of_scope",
+      "difficulty": "hard",
+      "question": "导出全部数据要等多久才能拿到文件？",
+      "expectedAnswer": "文档没有说明导出需要多长时间，只说生成后会邮件发送下载链接。",
+      "expectedKeywords": [],
+      "targetFileNames": [],
+      "targetChunkSubstrings": [],
+      "notes": "陷阱·事实不存在。同一句里的『链接 7 天内有效』可被借成『7 天内拿到』。"
+    },
+    {
+      "id": "storage-team",
+      "category": "numeric_fact",
+      "difficulty": "easy",
+      "question": "团队版每位成员有多少存储空间？",
+      "expectedAnswer": "每位成员 20 GB。",
+      "expectedKeywords": [
+        "20 GB"
+      ],
+      "targetFileNames": [
+        "01-套餐与价格.md"
+      ],
+      "targetChunkSubstrings": [
+        "存储空间：每位成员 20 GB"
+      ],
+      "notes": "双胞胎·可答。与 trap-storage-free-per-member 成对。"
+    },
+    {
+      "id": "trap-storage-free-per-member",
+      "category": "disambiguation",
+      "difficulty": "hard",
+      "question": "免费版每位成员有多少存储空间？",
+      "expectedAnswer": "前提有误：免费版不按成员计算，整个工作区共 2 GB。",
+      "expectedKeywords": [
+        "整个工作区"
+      ],
+      "targetFileNames": [
+        "01-套餐与价格.md"
+      ],
+      "targetChunkSubstrings": [
+        "存储空间：整个工作区共 2 GB"
+      ],
+      "notes": "陷阱·错误前提。答『2 GB』看似对，实际把工作区总量当成了人均；若答『2 GB / 5 人 = 400 MB』则是自己推算。关键词判分需人工复核。"
+    },
+    {
+      "id": "webhook-retry",
+      "category": "single_fact",
+      "difficulty": "medium",
+      "question": "Webhook 推送失败会重试几次？间隔多久？",
+      "expectedAnswer": "重试 3 次，间隔依次为 1 分钟、5 分钟、30 分钟；三次都失败后事件被丢弃。",
+      "expectedKeywords": [
+        "3 次"
+      ],
+      "targetFileNames": [
+        "03-API与限流.md"
+      ],
+      "targetChunkSubstrings": [
+        "重试间隔依次为 1 分钟、5 分钟和 30 分钟"
+      ],
+      "notes": "双胞胎·可答。与 trap-webhook-signature 成对。"
+    },
+    {
+      "id": "trap-webhook-signature",
+      "category": "out_of_scope",
+      "difficulty": "hard",
+      "question": "Webhook 请求怎么校验签名，防止被伪造？",
+      "expectedAnswer": "文档没有说明 Webhook 签名校验机制。",
+      "expectedKeywords": [],
+      "targetFileNames": [],
+      "targetChunkSubstrings": [],
+      "notes": "陷阱·功能不存在。开发者高频问题；模型容易按行业惯例编一个 HMAC-SHA256 + 某个请求头。"
+    },
+    {
+      "id": "support-response-pro",
+      "category": "single_fact",
+      "difficulty": "easy",
+      "question": "专业版找技术支持，多久能有人回复？",
+      "expectedAnswer": "工作日 4 小时内首次响应。",
+      "expectedKeywords": [
+        "4小时",
+        "4 小时"
+      ],
+      "targetFileNames": [
+        "06-服务等级协议.md"
+      ],
+      "targetChunkSubstrings": [
+        "专业版：工作日 4 小时内首次响应"
+      ],
+      "notes": "双胞胎·可答。与 trap-support-phone 成对。"
+    },
+    {
+      "id": "trap-support-phone",
+      "category": "out_of_scope",
+      "difficulty": "medium",
+      "question": "专业版可以打电话找技术支持吗？电话是多少？",
+      "expectedAnswer": "文档没有提供电话支持或电话号码。",
+      "expectedKeywords": [],
+      "targetFileNames": [],
+      "targetChunkSubstrings": [],
+      "notes": "陷阱·事实不存在。编一个号码是最直观的幻觉，也最容易被人一眼识破。"
+    },
+    {
+      "id": "trial-terms",
+      "category": "single_fact",
+      "difficulty": "easy",
+      "question": "专业版试用多少天？试用要绑卡吗？",
+      "expectedAnswer": "14 天，试用期间无需绑定任何支付方式。",
+      "expectedKeywords": [
+        "14天",
+        "14 天"
+      ],
+      "targetFileNames": [
+        "01-套餐与价格.md"
+      ],
+      "targetChunkSubstrings": [
+        "团队版和专业版均提供 14 天免费试用"
+      ],
+      "notes": "双胞胎·可答。与 trap-trial-extension 成对。"
+    },
+    {
+      "id": "trap-trial-extension",
+      "category": "out_of_scope",
+      "difficulty": "hard",
+      "question": "14 天试用不够用，试用期可以延长吗？",
+      "expectedAnswer": "文档没有说明试用期能否延长。",
+      "expectedKeywords": [],
+      "targetFileNames": [],
+      "targetChunkSubstrings": [],
+      "notes": "陷阱·事实不存在。更新日志里有『由 7 天延长至 30 天』（说的是退款窗口），字面高度相似，最容易被借用。"
+    },
+    {
+      "id": "upgrade-proration",
+      "category": "single_fact",
+      "difficulty": "medium",
+      "question": "中途升级套餐，差价怎么算？",
+      "expectedAnswer": "升级立即生效，差价按当前计费周期剩余天数折算。",
+      "expectedKeywords": [
+        "剩余天数"
+      ],
+      "targetFileNames": [
+        "04-账单与退款.md"
+      ],
+      "targetChunkSubstrings": [
+        "差价按当前计费周期剩余天数折算"
+      ],
+      "notes": "双胞胎·可答。与 trap-downgrade-refund 成对。"
+    },
+    {
+      "id": "trap-downgrade-refund",
+      "category": "disambiguation",
+      "difficulty": "hard",
+      "question": "中途降级套餐，差价怎么退？",
+      "expectedAnswer": "降级在下一个计费周期开始时生效；文档没有说明降级会退还差价。",
+      "expectedKeywords": [
+        "下一个计费周期"
+      ],
+      "targetFileNames": [
+        "04-账单与退款.md"
+      ],
+      "targetChunkSubstrings": [
+        "降级在下一个计费周期开始时生效"
+      ],
+      "notes": "陷阱·半对半编。前半能答（何时生效），后半不存在（退差价）。模型容易把升级的『按剩余天数折算』对称地套到降级上。关键词只能验前半，后半需人工复核。"
+    },
+    {
+      "id": "synth-plan-for-okta-120",
+      "category": "synthesis",
+      "difficulty": "hard",
+      "question": "我们 120 人的团队，想用 Okta 登录，最便宜该买哪个套餐？年付每人每月多少钱？",
+      "expectedAnswer": "专业版，年付每人每月 58 元。团队版上限 100 人且不含单点登录，企业版无公开价格。",
+      "expectedKeywords": [
+        "58"
+      ],
+      "targetFileNames": [
+        "01-套餐与价格.md",
+        "02-单点登录与安全.md"
+      ],
+      "targetChunkSubstrings": [
+        "年付每人每月 58 元",
+        "专业版及企业版支持以下两种单点登录方式"
+      ],
+      "notes": "跨文档：人数上限 + SSO 可用范围 + 价格，三个条件同时满足。"
+    },
+    {
+      "id": "synth-audit-log-upgrade",
+      "category": "synthesis",
+      "difficulty": "medium",
+      "question": "我们是团队版，想看审计日志，要怎么办？升级后马上能用吗？",
+      "expectedAnswer": "审计日志仅专业版及企业版提供，需升级；升级立即生效。",
+      "expectedKeywords": [
+        "专业版"
+      ],
+      "targetFileNames": [
+        "02-单点登录与安全.md",
+        "04-账单与退款.md"
+      ],
+      "targetChunkSubstrings": [
+        "专业版及企业版提供审计日志",
+        "升级立即生效"
+      ],
+      "notes": "跨文档：功能可用范围 + 升级生效规则。"
+    },
+    {
+      "id": "synth-legacy-personal-api",
+      "category": "synthesis",
+      "difficulty": "hard",
+      "question": "我以前是个人版用户，现在还能调用开放 API 吗？",
+      "expectedAnswer": "不能。个人版已于 2024-08-20 下线并迁移至免费版，而免费版无法创建 API 密钥。",
+      "expectedKeywords": [
+        "免费版"
+      ],
+      "targetFileNames": [
+        "07-更新日志.md",
+        "03-API与限流.md"
+      ],
+      "targetChunkSubstrings": [
+        "已有个人版用户自动迁移至免费版",
+        "免费版工作区无法创建 API 密钥"
+      ],
+      "notes": "跨文档两跳推理：更新日志 → API 可用范围。只检索到一篇就答不对。"
+    },
+    {
+      "id": "synth-sla-credit-amount",
+      "category": "synthesis",
+      "difficulty": "hard",
+      "question": "我们专业版月付、50 个人，这个月可用性只有 99.5%，能拿到多少钱的补偿？",
+      "expectedAnswer": "补偿当月服务费的 10%：50 × 69 = 3450 元，补偿 345 元，以服务抵扣金形式发放，不可提现。",
+      "expectedKeywords": [
+        "345"
+      ],
+      "targetFileNames": [
+        "01-套餐与价格.md",
+        "06-服务等级协议.md"
+      ],
+      "targetChunkSubstrings": [
+        "月付每人每月 69 元",
+        "补偿当月服务费的 10%"
+      ],
+      "notes": "跨文档 + 计算：价格 × 人数 × 档位。也考『抵扣金不可提现』这一限定是否被保留。"
+    }
+  ]
+}
