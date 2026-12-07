@@ -388,7 +388,7 @@ data-progress    { stage: "reranked", finalCount, rerankSkipped }
 data-citations   [RetrievedChunk, ...]                       ← 随消息保留；仅当检索到片段
 data-progress    { stage: "generating" }
 text-start / text-delta { delta } × N / text-end
-finish                                                       ← 入库之后
+finish           { finishReason: "stop" }                    ← 入库之后
 ```
 
 每个 `data-progress` 都是 transient，并带上助手消息 id `messageId`。
@@ -401,7 +401,9 @@ finish                                                       ← 入库之后
 
 新会话首问时，标题生成后在 `finish` 之前插入 `data-title { conversationId, title }`（transient）。
 
-每 15 秒插入一行 `: keepalive` 注释，防止代理掐断空闲连接。
+每 15 秒插入一行 `: keepalive` 注释，防止代理掐断空闲连接（每个响应自己加，不进重放缓冲）。
+
+断线不会中止生成：`GET /api/chat/stream/[conversationId]` 从第一个块开始重放进行中的生成再跟随实时输出，重连不会再次检索或调用 LLM（ADR-015）。
 
 ---
 

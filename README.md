@@ -223,6 +223,8 @@ API surface lives under `app/api/` (auth, workspaces, knowledge bases, files, co
 
 The response is an AI SDK UI Message Stream ([ADR-014](./docs/adr/en/014.ai-sdk-ui-message-stream.md)): `start` (assistant message id + `requestId`) → `data-progress*` → `data-citations` (when anything was retrieved) → `text-delta*` → `finish` (or `error` carrying an error code), plus a `data-title` part when a conversation title is auto-generated. The client consumes it with `useChat`.
 
+A dropped connection does not stop the answer ([ADR-015](./docs/adr/en/015.in-process-resumable-stream.md)): the run lives in an in-process registry, the client reconnects with backoff via `GET /api/chat/stream/[conversationId]` (full replay, then live), and Stop is an explicit `DELETE ...?runId=`. A conversation has at most one active run (a second request gets `409 active_run_exists`). This assumes a single long-running Node process.
+
 Hybrid remains experimental and defaults off: the reproducible `olympus-zh` A/B found no hit-rate or Hit@5 (legacy) gain. Raw ranking signals were mixed; production rerank made quality effectively flat while this run measured +11.7% average and +18.7% p50 latency. See the [recorded A/B report](./docs/evals/hybrid-ab-2026-07-10.md) and [ADR-010](./docs/adr/en/010.hybrid-search-rrf-gated.md).
 
 ### Retrieval metadata filter

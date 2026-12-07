@@ -50,7 +50,8 @@
   ├─ /api/conversations/[id]         (GET / PATCH / DELETE)
   ├─ /api/conversations/[id]/messages(GET / POST 历史消息)
   ├─ /api/rag/search                 (POST 纯检索，调试/eval 用，支持 RetrievalFilter 与 mode: vector | keyword | hybrid)
-  ├─ /api/chat/stream                (POST UI Message Stream：start → data-progress* → data-citations? → text-delta* → finish|error，+data-title；见 ADR-014)
+  ├─ /api/chat/stream                (POST UI Message Stream：start → data-progress* → data-citations? → text-delta* → finish|error，+data-title；见 ADR-014；已有进行中的生成 → 409 active_run_exists)
+  ├─ /api/chat/stream/[conversationId] (GET 重连：从头重放进行中的生成再跟随，没有则 204；DELETE ?runId= 显式停止；见 ADR-015)
   ├─ /api/eval/run                   (POST 跑 curated 题集 + 双跑对比，支持 RetrievalFilter)
   ├─ /api/eval/runs、runs/[id]       (GET 历史 run 列表 / 详情)
   └─ /api/eval/validate              (POST 校验数据集)
@@ -286,7 +287,7 @@ interface RetrievedChunk {
 | `data-citations` | `RetrievedChunk[]`，随消息保留 | 生成开始前；只在检索到片段时发送（空召回拒答时没有） |
 | `text-delta` | `delta: string`（上游 delta 原样转发） | 每个增量 |
 | `data-title` | `conversationId, title`；transient | 新会话首问，`finish` 之前 |
-| `finish` | — | 本轮入库之后 |
+| `finish` | `finishReason: 'stop'`（客户端据此区分"生成结束"和"断线"） | 本轮入库之后 |
 | `error` | `errorText` = `ChatErrorCode` | 任一阶段抛错 |
 
 **设计要点**
@@ -324,7 +325,7 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 ### 6.1 SSE vs WebSocket
 
 * **选择 SSE**：单向流式、原生支持 abort、无握手开销，符合"输出 token + 偶发 progress"这种场景。
-* 代价：服务端推送是单向的，反向通信靠的是客户端 abort（已实现）+ 服务端 `request.signal` 检测。
+* 代价：服务端推送是单向的。生成不再绑在请求上（ADR-015），客户端 abort 只断开本地连接；停止要走显式的 `DELETE /api/chat/stream/[conversationId]?runId=`。
 
 ### 6.2 引用粒度：chunk 级 vs 句级
 
@@ -408,11 +409,15 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 * 服务端**没做**事后校验（trim 不合法引用、标记 `citation_invalid`）——属于已知缺口。
 * 兜底是 eval 阶段的 `citationHit`：长期看到下降就回滚 prompt / 召回参数。
 
-### 8.4 流式中断（网络抖动 / 用户 abort）
+### 8.4 流式中断（网络抖动 / 用户停止）
 
-* `request.signal` 透传给 embed / rerank / 上游 LLM fetch，全链路可中断。
-* `execute` 结束后流自动关闭（写入在客户端断开后静默丢弃）；`onComplete` 仍会用已积累的部分文本入库（>0 长度才入），便于"半成品消息"能在 UI 看到。
-* 助手消息 id 由服务端生成（= `requestId`）；用户消息 id 由客户端生成（`userMessageId`），server 按它落库，regenerate 也靠它定位。
+* 生成和请求解绑（ADR-015）：进程内注册表（`lib/llm/run-registry.ts`，挂在 `globalThis`）按会话登记进行中的生成，带自己的 `AbortController` 和重放缓冲。检索、重排、标题生成和 LLM 调用都用 `run.signal`，客户端断开不会中止它们。
+* 一个对话同一时刻最多一个进行中的生成；第二次 POST 返回 409 `active_run_exists { activeRunId }`，客户端转去重连。
+* 重连：`GET /api/chat/stream/[conversationId]` 先发缓冲里的全部块再跟随实时输出，没有则 204（`finish` 在入库之后才发，所以此时库里已是最终消息）。keepalive 由每个响应自己加，不进缓冲。
+* 客户端（`lib/hooks/use-chat-stream.ts`）：流关闭但没收到 `finishReason` 就当断线，按 1/2/4/8/16s ±20% 退避重试（`lib/llm/reconnect-policy.ts`），`online` 事件立即重试，连续 5 次失败后提供手动重连。页面内重连前先删掉半截助手消息，否则完整重放会让文字和引用重复；删掉的内容在重放追上前继续显示。
+* 停止：`DELETE /api/chat/stream/[conversationId]?runId=`，幂等，`runId` 不匹配什么都不做；半截答案照常入库，本轮以 `finish` 结束。
+* 限制：只适用于单个长驻进程，进程重启会丢掉进行中的生成；多实例 / serverless 下重连可能落到别的实例而拿到 204。
+* 助手消息 id 由服务端生成（= `requestId` = `runId`）；用户消息 id 由客户端生成（`userMessageId`），server 按它落库，regenerate 也靠它定位。
 
 ### 8.5 解析失败（PDF 结构异常等）
 
