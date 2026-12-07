@@ -226,7 +226,8 @@ function KBCard({
           animationDelay: `${index * 55}ms`,
         }}
       >
-        <span className="flex items-center justify-between font-mono text-[11px] font-medium text-muted-foreground">
+        {/* pr-7 keeps the public badge clear of the absolutely-positioned menu button */}
+        <span className="flex items-center justify-between pr-7 font-mono text-[11px] font-medium text-muted-foreground">
           {volNum}
           {kb.visibility === "public" && (
             <span className="flex items-center gap-1 text-[10px] text-primary">
