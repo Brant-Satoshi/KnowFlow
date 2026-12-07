@@ -147,7 +147,7 @@ grounded-answer prompt that instructs the model to cite by bracket number and
 say "I couldn't find relevant information" if context is insufficient.
 
 `streamLlmAnswer` sends an OpenAI-compatible chat completions request with
-`stream: true`. The provider is always OpenRouter (`OPENROUTER_API_KEY`).
+`stream: true`. Selecting Kimi K3.1 Pro routes generation directly to Moonshot AI (`KIMI_API_KEY`) with `reasoning_effort: 'low'`. The other chat options use OpenRouter (`OPENROUTER_API_KEY`).
 Per-request `model` priority:
 
 1. `model` field in the chat stream request body (UI picker)
@@ -202,8 +202,7 @@ On a refusal the gate adds `message-metadata { refusal }` and the refusal senten
 is the only `text-delta`; an `empty` refusal has no `data-citations`. On any error: `error { errorText: ChatErrorCode }`
 replaces the tail of the sequence.
 
-On the first message of a conversation the title is generated asynchronously and
-a transient `data-title { conversationId, title }` part is written before `finish`.
+On the first message of a conversation, the app generates a title. Kimi waits until the answer finishes to avoid concurrent requests to the same model. If the title is ready before the stream closes, a transient `data-title { conversationId, title }` part is written before `finish`.
 
 A `: keepalive` comment line is interleaved every 15 s so proxies don't drop the
 idle connection.
@@ -226,7 +225,7 @@ User message
      │
      ▼  slice(0, 5)
 [4] buildPrompt()        → string
-    streamLlmAnswer()    → text-delta stream (OpenRouter → UI Message Stream)
+    streamLlmAnswer()    → text-delta stream (Chat Completions → UI Message Stream)
      │
      ▼
 [5] appendMessage()      → persisted to DB

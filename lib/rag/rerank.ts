@@ -1,6 +1,6 @@
 import { Chunk } from "../types";
 import { isRerankEnabled, resolveRerankProvider } from "../models";
-import { extractUpstreamMessage, openRouterFetch, readJsonSafe } from "../llm/openrouter";
+import { extractUpstreamMessage, postJson, readJsonSafe } from "../llm/http";
 import { LLM_TIMEOUTS, withDeadline } from "../llm/timeouts";
 
 type OpenRouterRerankResponse = {
@@ -62,7 +62,7 @@ export async function rerankChunks(
 
     let res: Response;
     try {
-        res = await openRouterFetch(
+        res = await postJson(
             cfg,
             { model: cfg.model, query: queryText, documents, top_n: topN },
             deadline.signal,

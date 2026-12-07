@@ -19,7 +19,7 @@ import type { RefusalReason, RetrievalFilter, RetrievedChunk, StoredMessage } fr
 interface UseChatStreamParams {
   knowledgeBaseId?: string
   conversationId?: string
-  /** OpenRouter model id (from catalog). When omitted, server uses its own default. */
+  /** Chat model id (from catalog). When omitted, server uses its own default. */
   selectedModel?: string
   /** Retrieval filter sent with each request when any dimension is active. */
   retrievalFilter?: RetrievalFilter

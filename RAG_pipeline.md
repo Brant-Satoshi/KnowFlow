@@ -1,6 +1,6 @@
 # RAG Pipeline 架构与流程
 
-本文说明当前项目的 RAG（Retrieval-Augmented Generation）架构、端到端数据流、关键模块职责和主要调参点。项目是 Next.js App Router 应用，核心存储是 PostgreSQL + pgvector，模型调用走 OpenRouter 兼容接口。
+本文说明当前项目的 RAG（Retrieval-Augmented Generation）架构、端到端数据流、关键模块职责和主要调参点。项目是 Next.js App Router 应用，核心存储是 PostgreSQL + pgvector，向量化与重排走 OpenRouter，聊天生成按模型走 OpenRouter 或 Moonshot AI。
 
 ---
 
@@ -202,7 +202,7 @@ await streamLlmAnswer(send, prompt, request.signal, requestId, {
 5. 读取最近 8 条历史消息作为 LLM chat history。
 6. 先持久化用户消息（regenerate 时改为保留 `userMessageId` 那条、删掉其后的消息），再开始流式输出。
 
-如果会话仍是默认标题，会异步生成标题，不阻塞主 RAG 流程。
+如果会话仍是默认标题，会生成会话标题。Kimi 会等回答完成再生成标题，避免两个请求占用同一模型的并发额度。
 
 ### 4.2 Query Embedding
 
@@ -329,7 +329,7 @@ context 格式：
 
 ### 4.7 LLM 流式生成
 
-`streamLlmAnswer()` 调用 OpenRouter chat completions：
+`streamLlmAnswer()` 调用兼容 OpenAI 的 Chat Completions 接口：
 
 ```typescript
 {
@@ -348,6 +348,8 @@ context 格式：
 2. `conversations.model` 已保存的模型。
 3. `OPENROUTER_CHAT_MODEL`。
 4. catalog 默认模型。
+
+选中 Kimi K3.1 Pro 时，`KIMI_API_KEY` 用于直连 Moonshot AI。请求使用 `reasoning_effort: 'low'`，流式响应只转发答案文本。
 
 流式响应中的每个 text delta 会继续转发给浏览器（UI Message Stream，ADR-014）：
 

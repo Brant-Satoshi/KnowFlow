@@ -64,9 +64,9 @@
         ▼              ▼                    ▼                    ▼
 
 [Supabase Storage]  [PostgreSQL]         [pgvector (HNSW)]     [外部模型服务]
- (上传原文)         users / sessions      chunks.embedding       OpenRouter（单网关：
-                    workspaces/members/   vector(1536) +          chat + embedding +
-                      invites             hnsw vector_cosine_ops  Cohere rerank）
+ (上传原文)         users / sessions      chunks.embedding       OpenRouter（chat、向量化、重排）
+                    workspaces/members/   vector(1536) +          Moonshot AI（Kimi chat）
+                      invites             hnsw vector_cosine_ops
                     knowledge_bases
                     files / chunks
                     conversations/messages
@@ -271,7 +271,7 @@ interface RetrievedChunk {
    - 任一异常（网络/4xx/无 results）回退到原召回顺序
 4. finalChunks = reranked.slice(0, 5)                       ← 进 prompt 的"证据包"
 5. buildPrompt(question, finalChunks)                       ← 强制 [n] 引用、缺证据拒答
-6. streamLlmAnswer(...)                                     ← OpenRouter，模型 = 会话选择
+6. streamLlmAnswer(...)                                     ← OpenRouter 或 Moonshot AI，模型 = 会话选择
                                                               → env → catalog 第一项；
                                                               fetch + 手动解析 SSE delta
 7. onComplete → 落库 messages 行（含 retrievedChunks 快照）
@@ -349,9 +349,9 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 * **选择严格拒答**：prompt 显式 "If the answer cannot be found in the context, say: I couldn't find relevant information in the knowledge base."
 * 代价：观感不如"什么都答"，但可信度与引用一致性显著更高。
 
-### 6.6 单 provider（OpenRouter）+ 运行时模型选择
+### 6.6 模型服务与会话级选择
 
-* chat / embedding / rerank 三条链路统一通过 `lib/models.ts` 解析为 OpenRouter 配置，单 `OPENROUTER_API_KEY` 覆盖全部。
+* `lib/models.ts` 为 OpenRouter 聊天模型、向量化和重排读取 `OPENROUTER_API_KEY`。选中 Kimi K3.1 Pro 时，回答和会话标题使用 `KIMI_API_KEY` 直连 Moonshot AI。
 * chat 的具体 model 不再绑死 env：由 `lib/llm/catalog.ts` 维护一张 preset 列表，前端下拉框按对话切换；选中的 model id 持久化到 `conversations.model` 列。`resolveChatProvider(modelId?)` 接受可选参数,优先级为 参数 → `OPENROUTER_CHAT_MODEL` env → catalog 第一项。
 * embedding / rerank 仍是 env-only —— 运行时切换 embedding provider 没意义（旧 chunk 向量空间不可比),要换必须重建索引。
 * 没有引入 SDK，保留裸 `fetch`，错误信息可控、依赖最小。
@@ -448,6 +448,7 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 
 * `RERANK_ENABLED`、`OPENROUTER_RERANK_MODEL`
 * `OPENROUTER_CHAT_MODEL`（兜底；前端 picker 优先）
+* `KIMI_API_KEY`、`KIMI_BASE_URL`（Kimi 直连，默认中国站）
 * `OPENROUTER_EMBEDDING_MODEL`、`OPENROUTER_EMBEDDING_DIMENSIONS`（默认 `text-embedding-3-small` / 1536）
 * 数据库连接（`DATABASE_URL`）
 
@@ -474,7 +475,7 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 * 五个固定页面 + 完整 API CRUD
 * session 认证 + workspace 多租户隔离（app 层守卫）+ 邀请制协作（成员/角色/邀请码）
 * 多 KB 隔离 + 会话 + 历史消息持久化
-* 上传 → 解析 → 分块 → 向量化 → HNSW 检索 → Cohere rerank → OpenRouter 流式生成
+* 上传 → 解析 → 分块 → 向量化 → HNSW 检索 → Cohere rerank → OpenRouter 或 Moonshot AI 流式生成
 * 检索 metadata 过滤（fileIds / fileTypes / titleQuery，chat/search/eval 通用）
 * 引用面板、SSE progress、abort、regenerate、会话标题自动生成
 * `/eval` curated 数据集双跑对比（with/without rerank）+ LLM judge（faithfulness / answer relevance）+ 历史回看
