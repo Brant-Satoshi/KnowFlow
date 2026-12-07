@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Work enters by type (feature → grill, bug → diagnosing-bugs, refactor → improve-codebase-architecture; trivial edits skip the flow), passes a human decision gate, then spec → implement + tdd → code-review + ship-check → human review → CI → merge. The full flow and who decides at each step: `docs/claude/WORKFLOW.md`. Project skills live in `.claude/skills/` (`.agents/skills` is a symlink to it): `ship-check` (pre-commit gate, including API / access-control / UI / streaming checks), `rag-eval-loop` (retrieval or answer-quality changes need a before/after eval), `add-db-table` (schema changes), `write-adr`, `sync-docs`. For design decisions, ask the user for their choice and reasoning before offering yours.
 
+Follow the [worktree workflow](docs/claude/WORKFLOW.md#worktree-与代码审查) when choosing a task checkout, syncing a branch, reviewing changes, or retiring a worktree.
+
 ## Commands
 
 ```sh
