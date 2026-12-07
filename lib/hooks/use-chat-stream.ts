@@ -24,7 +24,7 @@ interface UseChatStreamParams {
   /** Retrieval filter sent with each request when any dimension is active. */
   retrievalFilter?: RetrievalFilter
   scrollRef: React.RefObject<HTMLDivElement | null>
-  scrollToBottom: () => void
+  scrollToBottom: (behavior?: ScrollBehavior) => void
   onConversationTitleUpdated?: (conversationId: string, title: string) => void
 }
 
@@ -516,7 +516,7 @@ export function useChatStream({
     if (status !== "streaming") return
     const element = scrollRef.current
     if (!element || isNearBottom(element)) {
-      requestAnimationFrame(() => scrollToBottom())
+      requestAnimationFrame(() => scrollToBottom("instant"))
     }
   }, [messages, status, scrollRef, scrollToBottom])
 
@@ -685,7 +685,7 @@ export function useChatStream({
       lastErrorRef.current = null
       lastSendConflictedRef.current = false
       requestAnimationFrame(() => {
-        scrollToBottom()
+        scrollToBottom("instant")
       })
       await sendChatMessage({ text: trimmedText }, { body: { conversationId: effectiveConvId } })
       return lastSendConflictedRef.current ? "active_run_exists" : "sent"

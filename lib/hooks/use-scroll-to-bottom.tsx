@@ -46,26 +46,39 @@ export function useScrollToBottom() {
 
     let scrollTimeout: ReturnType<typeof setTimeout>;
 
-    const handleScroll = () => {
+    // Only real input counts as the user scrolling. A `scroll` event also fires
+    // for our own programmatic scrolls, and treating those as the user would
+    // suppress the next auto-follow (e.g. when the assistant card mounts right
+    // after the user bubble was scrolled into view).
+    const markUserScrolling = () => {
       isUserScrollingRef.current = true;
       clearTimeout(scrollTimeout);
-
-      const atBottom = checkIfAtBottom();
-      setIsAtBottom(atBottom);
-      isAtBottomRef.current = atBottom;
-
       scrollTimeout = setTimeout(() => {
         isUserScrollingRef.current = false;
       }, 150);
     };
 
+    const handleScroll = () => {
+      const atBottom = checkIfAtBottom();
+      setIsAtBottom(atBottom);
+      isAtBottomRef.current = atBottom;
+    };
+
     container.addEventListener("scroll", handleScroll, { passive: true });
+    container.addEventListener("wheel", markUserScrolling, { passive: true });
+    container.addEventListener("touchmove", markUserScrolling, { passive: true });
+    container.addEventListener("pointerdown", markUserScrolling, { passive: true });
+    container.addEventListener("keydown", markUserScrolling);
     // Re-evaluate position on (re)attach — content may already overflow.
     const initialCheck = requestAnimationFrame(() => {
       setIsAtBottom(checkIfAtBottom());
     });
     return () => {
       container.removeEventListener("scroll", handleScroll);
+      container.removeEventListener("wheel", markUserScrolling);
+      container.removeEventListener("touchmove", markUserScrolling);
+      container.removeEventListener("pointerdown", markUserScrolling);
+      container.removeEventListener("keydown", markUserScrolling);
       cancelAnimationFrame(initialCheck);
       clearTimeout(scrollTimeout);
     };
