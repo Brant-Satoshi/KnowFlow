@@ -675,11 +675,36 @@ export function useChatStream({
     skipNextHydrationRef.current = true
   }, [])
 
+  // A new chat has no conversation until POST /api/conversations returns. Show
+  // the user's message right away; sendMessage(..., pendingId) then sends that
+  // same message, or dropPendingMessage removes it if creation failed.
+  const showPendingMessage = useCallback(
+    (text: string): string => {
+      const id = crypto.randomUUID()
+      setMessages((prev) => [...prev, { id, role: "user", parts: [{ type: "text", text: text.trim() }] }])
+      requestAnimationFrame(() => {
+        scrollToBottom("instant")
+      })
+      return id
+    },
+    [scrollToBottom, setMessages]
+  )
+
+  const dropPendingMessage = useCallback(
+    (id: string) => {
+      setMessages((prev) => prev.filter((m) => m.id !== id))
+    },
+    [setMessages]
+  )
+
   const sendMessage = useCallback(
-    async (text: string, overrideConversationId?: string): Promise<SendResult> => {
+    async (text: string, overrideConversationId?: string, pendingId?: string): Promise<SendResult> => {
       const trimmedText = text.trim()
       const effectiveConvId = overrideConversationId ?? conversationId
-      if (!trimmedText || isLoading || !effectiveConvId) return "sent"
+      if (!trimmedText || isLoading || !effectiveConvId) {
+        if (pendingId) dropPendingMessage(pendingId)
+        return "sent"
+      }
 
       submittedAtRef.current = Date.now()
       lastErrorRef.current = null
@@ -687,10 +712,14 @@ export function useChatStream({
       requestAnimationFrame(() => {
         scrollToBottom("instant")
       })
-      await sendChatMessage({ text: trimmedText }, { body: { conversationId: effectiveConvId } })
+      await sendChatMessage(
+        // With messageId, useChat replaces the pending message instead of adding a second one.
+        { text: trimmedText, ...(pendingId ? { messageId: pendingId } : {}) },
+        { body: { conversationId: effectiveConvId } }
+      )
       return lastSendConflictedRef.current ? "active_run_exists" : "sent"
     },
-    [conversationId, isLoading, scrollToBottom, sendChatMessage]
+    [conversationId, dropPendingMessage, isLoading, scrollToBottom, sendChatMessage]
   )
 
   // Regenerate from a specific assistant turn. useChat drops that turn and
@@ -718,6 +747,8 @@ export function useChatStream({
     handleStop,
     manualReconnect,
     sendMessage,
+    showPendingMessage,
+    dropPendingMessage,
     regenerateFrom,
     skipNextHydration,
   }
