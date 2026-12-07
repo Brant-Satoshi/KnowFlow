@@ -340,12 +340,14 @@ test('a tool-capable model streams prose, then a validated comparison component'
   const fetchMock = fakeFetch(proseThenComparison);
   const c = collector();
   const persisted: string[] = [];
+  let persistedChunks: UIMessageChunk[] = [];
 
   await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-9', {
     modelId: 'anthropic/claude-haiku-4-5',
     tools: createDisplayTools(2),
-    onComplete: (text) => {
+    onComplete: (text, chunks) => {
       persisted.push(text);
+      persistedChunks = chunks;
     },
   });
 
@@ -375,6 +377,8 @@ test('a tool-capable model streams prose, then a validated comparison component'
   assert.equal(fetchMock.mock.callCount(), 1);
   assert.equal(c.sent.at(-1)?.event, 'done');
   assert.deepEqual(persisted, ['They rule different realms [1].']);
+  // The caller gets exactly what the client got, to store the component too.
+  assert.deepEqual(persistedChunks, c.chunks);
 });
 
 test('a model without tool support gets no tools in its request', async () => {

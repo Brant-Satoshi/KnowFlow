@@ -61,7 +61,37 @@ function streamBody(requestId: string, outcome: ToolOutcome): string {
   return chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n"
 }
 
-async function mockChatPage(page: Page, outcome: ToolOutcome) {
+/** What GET /api/conversations/:id returns once both turns are stored (#89). */
+function storedMessages(now: string) {
+  const row = (id: string, role: string, content: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    conversationId: CONVERSATION_ID,
+    role,
+    content,
+    retrievedChunks: null,
+    uiParts: null,
+    createdAt: now,
+    ...extra,
+  })
+  return [
+    row("00000000-0000-4000-8000-0000000000a1", "user", "Who is Zeus?"),
+    // An answer stored before ui_parts existed: rebuilt from content + retrieved chunks.
+    row("00000000-0000-4000-8000-0000000000a2", "assistant", "Zeus is the king of the gods [1].", {
+      retrievedChunks: CITATIONS,
+    }),
+    row("00000000-0000-4000-8000-0000000000a3", "user", "How do Zeus and Poseidon differ?"),
+    row("00000000-0000-4000-8000-0000000000a4", "assistant", "(derived content, not shown)", {
+      retrievedChunks: CITATIONS,
+      uiParts: [
+        { type: "data-citations", data: CITATIONS },
+        { type: "text", text: PROSE },
+        { type: "tool-show_comparison", toolCallId: "call-1", state: "output-available", input: COMPARISON, output: COMPARISON },
+      ],
+    }),
+  ]
+}
+
+async function mockChatPage(page: Page, outcome: ToolOutcome, { stored = false } = {}) {
   const now = new Date().toISOString()
   const conversation = {
     id: CONVERSATION_ID,
@@ -86,11 +116,18 @@ async function mockChatPage(page: Page, outcome: ToolOutcome) {
     (route) =>
       route.request().method() === "POST"
         ? route.fulfill({ contentType: "application/json", body: ok({ conversation }) })
-        : route.fulfill({ contentType: "application/json", body: ok({ conversations: [] }) }),
+        : route.fulfill({
+            contentType: "application/json",
+            body: ok({ conversations: stored ? [conversation] : [] }),
+          }),
   )
   await page.route(
     (url) => url.pathname === `/api/conversations/${CONVERSATION_ID}`,
-    (route) => route.fulfill({ contentType: "application/json", body: ok({ conversation }) }),
+    (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: ok({ conversation: { ...conversation, messages: stored ? storedMessages(now) : [] } }),
+      }),
   )
   await page.route(
     (url) => url.pathname === "/api/files",
@@ -200,14 +237,36 @@ test.describe("Chat — comparison table Answer Component", () => {
     await expect(answer).toContainText("Zeus rules the sky")
   })
 
-  test("labels follow the interface language", async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem("knowflow-language", "zh"))
-    await mockChatPage(page, "available")
-    await ask(page, "宙斯和波塞冬有什么区别？")
+  test("after a reload the stored answer keeps prose and table in order; an older answer shows as before", async ({
+    page,
+  }) => {
+    await mockChatPage(page, "available", { stored: true })
+    await page.goto(`/knowledge-bases/${KB_ID}/chat?chatid=${CONVERSATION_ID}`)
 
-    const table = page.getByTestId("comparison-table")
-    await expect(table.getByRole("columnheader").first()).toHaveText("对比项")
-    // The model's own content is not translated.
-    await expect(table.locator("figcaption")).toHaveText("Zeus vs Poseidon")
+    const answers = page.getByTestId("assistant-message")
+    await expect(answers).toHaveCount(2)
+
+    const older = answers.nth(0)
+    await expect(older).toContainText("Zeus is the king of the gods")
+    await expect(older.getByTestId("comparison-table")).toHaveCount(0)
+
+    const latest = answers.nth(1)
+    const table = latest.getByTestId("comparison-table")
+    await expect(table).toBeVisible()
+    // Restored from ui_parts, not from the derived `content`.
+    await expect(latest).not.toContainText("derived content")
+    const proseBox = await latest.getByText("Zeus rules the sky").boundingBox()
+    expect(proseBox!.y).toBeLessThan((await table.boundingBox())!.y)
+  })
+
+  test("labels follow the interface language when it is switched", async ({ page }) => {
+    await mockChatPage(page, "available", { stored: true })
+    await page.goto(`/knowledge-bases/${KB_ID}/chat?chatid=${CONVERSATION_ID}`)
+
+    const header = page.getByTestId("comparison-table").getByRole("columnheader").first()
+    await expect(header).toHaveText("Aspect")
+    await page.getByRole("button", { name: "Settings" }).first().click()
+    await page.getByRole("menuitemradio", { name: "Chinese" }).click()
+    await expect(header).toHaveText("对比项")
   })
 })

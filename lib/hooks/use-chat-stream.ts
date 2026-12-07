@@ -158,9 +158,16 @@ function parseUsedIndices(text: string): Set<number> {
   return indices
 }
 
-/** Rebuild stored rows into the same shape the stream produces: text + `data-citations`. */
+/**
+ * Rebuild stored rows into the shape the stream produces. An answer stored with
+ * its UI parts (ADR-017) comes back exactly as streamed, components included;
+ * an older row is rebuilt as text + `data-citations`.
+ */
 function hydrateFromStored(stored: StoredMessage[]): ChatUIMessage[] {
   return stored.map((m) => {
+    if (m.uiParts && m.uiParts.length > 0) {
+      return { id: m.id, role: m.role, parts: m.uiParts as ChatUIMessage["parts"] }
+    }
     const parts: ChatUIMessage["parts"] = [{ type: "text", text: m.content }]
     if (m.role === "assistant" && m.retrievedChunks && m.retrievedChunks.length > 0) {
       parts.push({ type: "data-citations", data: m.retrievedChunks })

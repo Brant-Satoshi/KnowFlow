@@ -333,16 +333,22 @@ context 格式：
 `streamLlmAnswer()` 用 AI SDK 的 `streamText` + `@openrouter/ai-sdk-provider`（ADR-017）调用 OpenRouter chat completions，`maxRetries: 0`（一次回答只发一次请求）。回答的 part 由 `toUIMessageStream({ sendStart: false, sendFinish: false, sendReasoning: false })` 生成，过滤掉 step / error / abort 后写进本次生成；错误由路由按 `ChatErrorCode` 报告：
 
 ```typescript
+const tools = options.tools && chatModelSupportsTools(provider.model) ? options.tools : undefined;
 streamText({
   model: openrouter.chat(provider.model),
   messages: [
+    ...(tools ? [{ role: 'system', content: DISPLAY_TOOL_GUIDANCE }] : []),
     ...history,
     { role: 'user', content: prompt },
   ],
+  tools,                       // createDisplayTools(retrievedChunks.length)
+  stopWhen: stepCountIs(1),    // 工具结果不回传给模型
   abortSignal: deadline.signal,
   maxRetries: 0,
 })
 ```
+
+展示工具（ADR-017）只发给 catalog 里标了 `supportsTools` 的模型；其他模型的请求和改动前完全一样（无工具、无 system 提示）。`show_comparison` 的 `execute` 只做校验：引用号必须落在本轮 `data-citations` 的 1..N 内并去重，`values` 补齐或截断到主体数。
 
 模型选择优先级：
 
@@ -359,21 +365,27 @@ data: {"type":"text-delta","id":"text-1","delta":"..."}
 
 ### 4.8 结果持久化
 
-LLM 完成后，`onComplete` 会写入助手消息：
+LLM 完成后（含停止、中途失败），`onComplete` 拿到写给客户端的全部 part，按 ADR-017 入库：
 
 ```typescript
-await appendMessage(
-  conversationId,
-  'assistant',
-  fullText,
-  retrievedChunks,
-  requestId,
-);
-
+const answer = buildStoredAnswer(chunks, retrievedChunks);
+if (answer) {
+  await appendMessage(
+    conversationId,
+    'assistant',
+    answer.content,
+    answer.retrievedChunks,
+    requestId,
+    answer.uiParts,
+  );
+}
 await touchConversation(conversationId);
 ```
 
-`retrievedChunks` 会存入 `messages.retrieved_chunks`，用于后续重新打开会话时恢复引用面板。
+- `ui_parts`：text、展示工具结果、`data-citations`，按流出顺序；没拿到 output 的工具 part 不存。重新打开会话时原样还原。
+- `content`：正文 + 每个组件的确定性文本序列化（Markdown 表格，行内带有效引用），历史、Python 服务、标题生成都读它。
+- `retrieved_chunks`：同以前，用于恢复引用面板；旧消息（没有 `ui_parts`）仍由它和 `content` 拼回。
+- 既没有正文、也没有成功组件的一轮不入库。
 
 ---
 
@@ -390,6 +402,8 @@ data-progress    { stage: "reranked", finalCount, rerankSkipped }
 data-citations   [RetrievedChunk, ...]                       ← 随消息保留；仅当检索到片段
 data-progress    { stage: "generating" }
 text-start / text-delta { delta } × N / text-end
+tool-input-start → tool-input-delta × N → tool-input-available → tool-output-available | tool-output-error
+                                                             ← 仅 supportsTools 模型、模型决定调用 show_comparison 时
 finish           { finishReason: "stop" }                    ← 入库之后
 ```
 

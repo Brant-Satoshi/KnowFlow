@@ -66,7 +66,12 @@ export function buildPrompt(question: string, chunks: Chunk[]) {
 
 export interface StreamLlmAnswerOptions {
   history?: ChatHistoryMessage[];
-  onComplete?: (fullText: string) => Promise<void> | void;
+  /**
+   * Runs once the answer ends (finished, stalled or stopped) if the model
+   * responded. `chunks` are the answer's parts exactly as written to the sink,
+   * for storing components alongside the prose (ADR-017).
+   */
+  onComplete?: (fullText: string, chunks: UIMessageChunk[]) => Promise<void> | void;
   modelId?: string;
   /** Overrides for LLM_TIMEOUTS. Tests use it to compress the deadlines. */
   timeouts?: { connectMs?: number; streamIdleMs?: number };
@@ -173,6 +178,11 @@ export async function streamLlmAnswer(
     });
 
     const accumulated: string[] = [];
+    const written: UIMessageChunk[] = [];
+    const write = (chunk: UIMessageChunk) => {
+      written.push(chunk);
+      sink.write(chunk);
+    };
     // Text parts the SDK opened but hasn't closed yet. A stop or a stall ends
     // the stream without their `text-end`; we close them ourselves so the
     // partial answer doesn't stay "streaming" on the client or in a replay.
@@ -204,7 +214,7 @@ export async function streamLlmAnswer(
         if (chunk.type === 'text-start') openTextParts.add(chunk.id);
         if (chunk.type === 'text-end') openTextParts.delete(chunk.id);
         if (chunk.type === 'text-delta') accumulated.push(chunk.delta);
-        sink.write(chunk);
+        write(chunk);
       }
 
       // A stall (TimeoutError) or an explicit stop ends the stream quietly;
@@ -225,11 +235,11 @@ export async function streamLlmAnswer(
       }
       streamedOk = true;
     } finally {
-      for (const id of openTextParts) sink.write({ type: 'text-end', id });
+      for (const id of openTextParts) write({ type: 'text-end', id });
       if (responded && onComplete) {
         try {
           // Runs on the stall path too, so a half-streamed answer is still saved.
-          await onComplete(accumulated.join(''));
+          await onComplete(accumulated.join(''), written);
         } catch (err) {
           console.error(`[${requestId}] onComplete failed:`, err);
         }

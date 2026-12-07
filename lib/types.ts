@@ -32,8 +32,25 @@ export interface StoredMessage {
   role: 'user' | 'assistant';
   content: string;
   retrievedChunks: RetrievedChunk[] | null;
+  /** The answer's UI parts in streamed order (ADR-017); null for older rows. */
+  uiParts: StoredUiPart[] | null;
   createdAt: ISODateString;
 }
+
+/**
+ * One stored UI part of an answer (`messages.ui_parts`, ADR-017). `content` and
+ * `retrieved_chunks` are derived from these — see lib/chat/stored-answer.ts.
+ */
+export type StoredUiPart =
+  | { type: 'data-citations'; data: RetrievedChunk[] }
+  | { type: 'text'; text: string }
+  | {
+      type: 'tool-show_comparison';
+      toolCallId: string;
+      state: 'output-available';
+      input: unknown;
+      output: Comparison;
+    };
 
 export interface ConversationWithMessages extends ConversationSummary {
   messages: StoredMessage[];

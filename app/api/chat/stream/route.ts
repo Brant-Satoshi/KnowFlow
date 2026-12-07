@@ -17,6 +17,7 @@ import {
 } from '@/lib/llm/chat';
 import { classifyChatError } from '@/lib/llm/errors';
 import { emitRefusal } from '@/lib/llm/refusal';
+import { buildStoredAnswer } from '@/lib/chat/stored-answer';
 import { createDisplayTools } from '@/lib/llm/tools/show-comparison';
 import { resolveRerankProvider } from '@/lib/models';
 import { assessRetrieval } from '@/lib/rag/refusal-gate';
@@ -402,14 +403,18 @@ export async function POST(request: NextRequest) {
         // Citations in an Answer Component are checked against this turn's
         // sources, the same numbering as the prose's [n].
         tools: createDisplayTools(retrievedChunks.length),
-        onComplete: async (fullText: string) => {
-          if (fullText.length > 0) {
+        // Stored when there is something to show: prose, or a finished
+        // component. `content` carries both as text for every other reader.
+        onComplete: async (_fullText, chunks) => {
+          const answer = buildStoredAnswer(chunks, retrievedChunks);
+          if (answer) {
             await appendMessage(
               conversationId,
               'assistant',
-              fullText,
-              retrievedChunks,
+              answer.content,
+              answer.retrievedChunks,
               requestId,
+              answer.uiParts,
             );
           }
           await touchConversation(conversationId);
