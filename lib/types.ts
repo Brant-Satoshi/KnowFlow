@@ -364,10 +364,22 @@ export interface EvalCaseResult {
   passed: boolean;
   failureReasons: string[];
   retrievalHit: boolean;
+  /** Legacy citation score: [n] + keyword overlap on the prose. Not comparable with groundedCitationHit. */
   citationHit: boolean;
+  /**
+   * ADR-017 primary citation score: some source the answer shows — prose [n] ∪
+   * component citations, deduplicated — is relevant (grade ≥ 2). Out of scope:
+   * it showed none. Absent on runs from before the field existed.
+   */
+  groundedCitationHit?: boolean;
+  /** The same score over the prose's citations only. */
+  proseCitationHit?: boolean;
+  /** The same score over the components' citations only; null when the answer has no component. */
+  componentCitationHit?: boolean | null;
   latencyMs: number;
   retrievedChunks: EvalChunkHit[];
   topKHits: EvalTopKHit[];
+  /** The visible answer: prose plus each component's text serialization. */
   answer: string;
   /** Reference answer from the dataset. Curated mode only. */
   expectedAnswer?: string;
@@ -392,6 +404,13 @@ export interface EvalRunResult {
   passedCases: number;
   retrievalHitRate: number;
   citationHitRate: number;
+  /** Share of cases with groundedCitationHit (ADR-017 primary citation score). Not persisted. */
+  groundedCitationHitRate?: number;
+  proseCitationHitRate?: number;
+  /** Over cases that showed a component; null when none did. */
+  componentCitationHitRate?: number | null;
+  /** Share of cases whose answer showed a component; null over an empty run. */
+  componentRate?: number | null;
   avgLatencyMs: number;
   cases: EvalCaseResult[];
   // Curated-mode fields:

@@ -528,7 +528,8 @@ Eval 相关代码在：
 | `lib/db/eval-datasets.ts` | 评测集读写（快照、行锁、revision / dataset_hash 维护） |
 | `lib/eval/validate.ts` | `lintGoldset` / `preflightDataset` |
 | `lib/eval/dataset.ts` | 内置评测集 olympus / olympus-zh 的种子模板（仅 `pnpm seed:demo` 使用） |
-| `lib/eval/runner.ts` | 跑 RAG case、对比 rerank 分支 |
+| `lib/eval/runner.ts` | 跑 RAG case、对比 rerank 分支；`displayTools` 开关 |
+| `lib/eval/answer-citations.ts` | 走聊天路径生成、引用主分 / 正文 / 组件命中、旧口径 |
 | `lib/eval/metrics.ts` | Hit@K、precision、NDCG、MRR 等指标 |
 | `lib/eval/relevance.ts` | retrieved chunk 相关性打分 |
 | `lib/eval/judge.ts` | LLM judge（faithfulness / answer relevance） |
@@ -537,7 +538,7 @@ Hit@K 仅对可回答问题取平均：前 K 条存在 grade ≥ 2 的结果计 
 
 历史 `recall_at_k` 原值保留，页面单列为旧口径 Hit@5；新结果写入 `hit_at_k`，上线前运行迁移 017。
 
-Eval 和聊天链路复用 `recallChunks()`、`selectFinalChunks()`、`buildPrompt()`、`generateAnswer()`，因此 hybrid scope/filter 与排序逻辑不会产生两套实现。
+Eval 和聊天链路复用 `recallChunks()`、`selectFinalChunks()`、`buildPrompt()`，生成走和聊天同一个 `streamLlmAnswer()`（`generateEvalAnswer`，`lib/eval/answer-citations.ts`），默认带展示工具，`displayTools: false` 即去掉工具的对照组（ADR-017），因此 hybrid scope/filter、排序和生成都不会产生两套实现。引用打分：主分 `groundedCitationHit` 把正文 `[n]` 和组件引用取并集去重、按相关性标注（grade ≥ 2）判命中，另分报正文 / 组件命中；旧的「正则 + 关键词」`citationHit` 只看正文，保留为旧口径，不与主分直接比较。评委看的是正文 + 组件序列化后的完整可见回答。新分数只出现在 run 结果里，不入库。
 
 检索级 vector / hybrid A/B 使用：
 
