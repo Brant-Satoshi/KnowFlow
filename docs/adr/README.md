@@ -22,4 +22,5 @@
 | [012](./012.global-goldsets-hash-concurrency.md) | 评测集全局归属 + revision 乐观并发（hash 作内容标识） | 并发与可比性各归一字段、零新 guard vs 任何登录用户可改任何集、无版本回溯 |
 | [013](./013.fastapi-service-foundation.md) | 用 FastAPI（`services/api/`）逐模块重写核心后端，按接口行为对照 TS 版；附只有 Python 版才有的 Agent 接口 | 响应格式、状态码、鉴权与 TS 版逐项一致，可直接对拍 vs 开发时多一个进程和一次性安装，暂无连接池 |
 | [014](./014.ai-sdk-ui-message-stream.md) | 对话传输层改用 AI SDK UI Message Stream（数据 part + `useChat`），LLM 调用保持手写；部分取代 001 | 删掉自定义协议和 720 行客户端状态机、行为不变无需重跑 eval vs 暂不用 `streamText`，工具与可恢复流延后 |
+| [015](./015.in-process-resumable-stream.md) | 断线重连：生成与请求解绑，进程内注册表 + 重放缓冲，不用 Redis；修订 014 的可恢复流部分（未实施） | 零配置、断网/刷新后继续流式、停止与断线可区分 vs 绑定单进程部署，重启丢失进行中的生成 |
 | [016](./016.public-kb-clone-to-chat.md) | 公共知识库：目录匿名可浏览，只有站点管理员（`SITE_ADMIN_EMAILS`）能发布，克隆到自己的工作区后才能提问 | 不新增跨租户读取路径、不改会话表、目录内容可控 vs 提问前必须注册并克隆，副本不随源库更新 |

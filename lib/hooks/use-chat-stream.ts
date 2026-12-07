@@ -1,11 +1,19 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport, type UIMessage } from "ai"
 import { trailingSegmentStart } from "@/components/markdown/stream-fade"
 import { httpClient } from "@/lib/http/client"
 import { isChatErrorCode, type ChatErrorCode } from "@/lib/llm/errors"
+import {
+  INITIAL_CONNECTION,
+  isNetworkError,
+  reduceConnection,
+  type ConnectionEvent,
+  type ConnectionState,
+} from "@/lib/llm/reconnect-policy"
+import { RUN_ID_HEADER } from "@/lib/llm/ui-stream-response"
 import type { RefusalReason, RetrievalFilter, RetrievedChunk, StoredMessage } from "@/lib/types"
 
 interface UseChatStreamParams {
@@ -19,6 +27,10 @@ interface UseChatStreamParams {
   scrollToBottom: () => void
   onConversationTitleUpdated?: (conversationId: string, title: string) => void
 }
+
+export type SendResult = "sent" | "active_run_exists"
+
+export type { ConnectionState }
 
 export type ProgressStage =
   | "understanding"
@@ -186,12 +198,41 @@ export function useChatStream({
   const hydrationGenRef = useRef(0)
   const skipNextHydrationRef = useRef(false)
 
+  // Disconnect, reconnect, stop and regenerate are four separate paths (ADR-015).
+  // The connection state is ours, separate from useChat's `status`: the run can
+  // keep going on the server while this client is disconnected.
+  const [connection, dispatchConnection] = useReducer(
+    (state: ConnectionState, event: ConnectionEvent) => reduceConnection(state, event),
+    INITIAL_CONNECTION
+  )
+  const connectionRef = useRef(connection)
+  connectionRef.current = connection
+  // The partial answer removed before an in-page reconnect replays the run from
+  // its start. Shown in its place until the replay catches up, so the text
+  // doesn't vanish and reappear.
+  const [resumeSnapshot, setResumeSnapshot] = useState<ChatUIMessage | null>(null)
+  // What the transport learned about the current request (see `fetch` below).
+  const requestAbortRef = useRef<AbortController | null>(null)
+  const runIdRef = useRef<string | null>(null)
+  const runStartedRef = useRef(false)
+  const noActiveRunRef = useRef(false)
+  const conflictRef = useRef(false)
+  // Survives onFinish (which clears conflictRef) so sendMessage can report it.
+  const lastSendConflictedRef = useRef(false)
+  const pendingStopRef = useRef(false)
+  // Why the current resume was started: an in-page reconnect, or the check made
+  // whenever a conversation is loaded.
+  const resumeKindRef = useRef<"in-page" | "on-load">("on-load")
+  // Messages whose next progress part starts a fresh timeline (a replay resends it).
+  const freshProgressIdsRef = useRef(new Set<string>())
+
   // A turn's first progress update seeds the client-side "understanding" step.
   const updateProgress = useCallback(
     (assistantId: string, mutator: (prev: AssistantProgress) => AssistantProgress) => {
       setProgressMap((prev) => {
         const startedAt = submittedAtRef.current
-        const current = prev.get(assistantId) ?? {
+        const fresh = freshProgressIdsRef.current.delete(assistantId)
+        const current = (!fresh && prev.get(assistantId)) || {
           startedAt,
           steps: [{ stage: "understanding", at: startedAt }],
           currentStage: "understanding",
@@ -204,10 +245,50 @@ export function useChatStream({
     []
   )
 
+  const requestStop = useCallback((conversationId: string, runId: string) => {
+    void httpClient
+      .delete(`/api/chat/stream/${conversationId}?runId=${encodeURIComponent(runId)}`)
+      .catch((err) => console.error("[chat] stop request failed:", err))
+  }, [])
+
   const transport = useMemo(
     () =>
       new DefaultChatTransport<ChatUIMessage>({
         api: "/api/chat/stream",
+        // Every request goes through here so the hook can (1) abort a reconnect
+        // GET, which useChat's stop() can't, (2) read the run id before the first
+        // chunk, and (3) tell a 409 or a 204 apart from a failure.
+        fetch: async (input, init) => {
+          const controller = new AbortController()
+          const outer = init?.signal
+          if (outer) {
+            if (outer.aborted) controller.abort(outer.reason)
+            else outer.addEventListener("abort", () => controller.abort(outer.reason), { once: true })
+          }
+          requestAbortRef.current = controller
+          runStartedRef.current = false
+          noActiveRunRef.current = false
+          conflictRef.current = false
+          const isReconnect = (init?.method ?? "GET").toUpperCase() === "GET"
+
+          const res = await fetch(input, { ...init, signal: controller.signal })
+
+          if (isReconnect && (res.ok || res.status === 204)) dispatchConnection({ type: "attempt_connected" })
+          if (res.status === 204) noActiveRunRef.current = true
+          if (res.status === 409) conflictRef.current = true
+          if (res.ok) {
+            runStartedRef.current = true
+            runIdRef.current = res.headers.get(RUN_ID_HEADER)
+            // Stop was pressed before the run id was known: stop it now.
+            const conversationId = requestContextRef.current.conversationId
+            if (pendingStopRef.current && conversationId && runIdRef.current) {
+              pendingStopRef.current = false
+              requestStop(conversationId, runIdRef.current)
+              controller.abort()
+            }
+          }
+          return res
+        },
         // The server reads history from the DB: send only the turn being asked.
         prepareSendMessagesRequest: ({ messages, trigger, body }) => {
           const ctx = requestContextRef.current
@@ -228,8 +309,14 @@ export function useChatStream({
             },
           }
         },
+        prepareReconnectToStreamRequest: ({ body }) => {
+          const conversationId =
+            (body as { conversationId?: string } | undefined)?.conversationId ??
+            requestContextRef.current.conversationId
+          return { api: `/api/chat/stream/${conversationId}` }
+        },
       }),
-    []
+    [requestStop]
   )
 
   const {
@@ -238,6 +325,7 @@ export function useChatStream({
     sendMessage: sendChatMessage,
     regenerate,
     stop,
+    resumeStream,
     status,
   } = useChat<ChatUIMessage>({
     transport,
@@ -272,8 +360,33 @@ export function useChatStream({
     onError: (error) => {
       lastErrorRef.current = error
     },
-    onFinish: ({ message, isAbort, isError }) => {
+    onFinish: ({ message, isAbort, isError, finishReason }) => {
       const at = Date.now()
+      if (noActiveRunRef.current) {
+        // Reconnect found no active run: it ended, and its answer is stored.
+        noActiveRunRef.current = false
+        if (resumeKindRef.current === "in-page") reloadRef.current()
+        return
+      }
+      if (conflictRef.current) {
+        // 409: this conversation already has an active run (another tab, or one
+        // we lost track of). Show the stored conversation and follow that run.
+        conflictRef.current = false
+        lastSendConflictedRef.current = true
+        lastErrorRef.current = null
+        reloadRef.current()
+        return
+      }
+      if (!isAbort && !isError && !finishReason && runStartedRef.current) {
+        // The stream closed before the server's `finish` (which always carries a
+        // finishReason): the connection was cut, not the run. Browsers don't
+        // always surface that as an error.
+        dispatchConnection({
+          type: "stream_error",
+          error: new TypeError("The stream closed before the run finished"),
+        })
+        return
+      }
       if (isAbort) {
         updateProgress(message.id, (prev) => ({
           ...prev,
@@ -286,6 +399,14 @@ export function useChatStream({
       if (isError) {
         const error = lastErrorRef.current
         lastErrorRef.current = null
+        const current = connectionRef.current
+        const attemptInFlight = current.status === "reconnecting" && current.inFlight
+        if (isNetworkError(error) && (runStartedRef.current || attemptInFlight)) {
+          // The connection dropped, not the run: keep what is shown and reconnect.
+          dispatchConnection({ type: "stream_error", error })
+          return
+        }
+        if (attemptInFlight) dispatchConnection({ type: "stream_error", error })
         // Stream errors carry only a ChatErrorCode as their text (ADR-014).
         const errorCode = error && isChatErrorCode(error.message) ? error.message : undefined
         updateProgress(message.id, (prev) => ({
@@ -313,28 +434,60 @@ export function useChatStream({
     },
   })
 
-  const isLoading = status === "submitted" || status === "streaming"
-  const isStreaming = isLoading
+  const chatMessagesRef = useRef(chatMessages)
+  chatMessagesRef.current = chatMessages
+
+  const isStreaming = status === "submitted" || status === "streaming"
+  // Busy while a run may still be going for this conversation, connected or not:
+  // sending would only get a 409, and the Stop button must stay reachable.
+  const isLoading = isStreaming || connection.status !== "connected"
+
+  // During an in-page reconnect, keep the removed partial answer on screen until
+  // the replay (same message id, from the `start` chunk) has caught up with it.
+  const visibleMessages = useMemo(() => {
+    if (!resumeSnapshot) return chatMessages
+    const last = chatMessages[chatMessages.length - 1]
+    if (last?.role !== "assistant") return [...chatMessages, resumeSnapshot]
+    if (
+      last.id === resumeSnapshot.id &&
+      getMessageText(last).length < getMessageText(resumeSnapshot).length
+    ) {
+      return [...chatMessages.slice(0, -1), resumeSnapshot]
+    }
+    return chatMessages
+  }, [chatMessages, resumeSnapshot])
+
+  useEffect(() => {
+    if (!resumeSnapshot) return
+    const last = chatMessages[chatMessages.length - 1]
+    if (
+      last?.role === "assistant" &&
+      last.id === resumeSnapshot.id &&
+      getMessageText(last).length >= getMessageText(resumeSnapshot).length
+    ) {
+      setResumeSnapshot(null)
+    }
+  }, [chatMessages, resumeSnapshot])
 
   // Hold the trailing partial word of the streaming answer back so committed
   // text always ends on a word boundary: the stream-fade animation plays on
   // mount only, so a word must arrive complete to fade in. Other messages keep
   // their identity so memoized cards don't re-render.
   const messages = useMemo(() => {
-    if (status !== "streaming") return chatMessages
-    const last = chatMessages[chatMessages.length - 1]
-    if (!last || last.role !== "assistant") return chatMessages
+    if (status !== "streaming") return visibleMessages
+    const last = visibleMessages[visibleMessages.length - 1]
+    if (!last || last.role !== "assistant") return visibleMessages
     const text = getMessageText(last)
     const boundary = trailingSegmentStart(text)
-    if (boundary === text.length) return chatMessages
+    if (boundary === text.length) return visibleMessages
     const held: ChatUIMessage = {
       ...last,
       parts: last.parts.map((part) =>
         part.type === "text" ? { ...part, text: text.slice(0, boundary) } : part
       ),
     }
-    return [...chatMessages.slice(0, -1), held]
-  }, [chatMessages, status])
+    return [...visibleMessages.slice(0, -1), held]
+  }, [visibleMessages, status])
 
   // Sources per message, cached by message object so unchanged messages hand
   // memoized cards the same array identities.
@@ -342,7 +495,7 @@ export function useChatStream({
   const { citationsMap, retrievedChunksMap } = useMemo(() => {
     const citations = new Map<string, RetrievedChunk[]>()
     const retrieved = new Map<string, RetrievedChunk[]>()
-    for (const message of chatMessages) {
+    for (const message of visibleMessages) {
       if (message.role !== "assistant") continue
       let derived = sourcesCacheRef.current.get(message)
       if (!derived) {
@@ -356,7 +509,7 @@ export function useChatStream({
       if (derived.citations.length > 0) citations.set(message.id, derived.citations)
     }
     return { citationsMap: citations, retrievedChunksMap: retrieved }
-  }, [chatMessages])
+  }, [visibleMessages])
 
   // Follow the streaming answer while the reader is near the bottom.
   useEffect(() => {
@@ -367,38 +520,46 @@ export function useChatStream({
     }
   }, [messages, status, scrollRef, scrollToBottom])
 
-  // Hydrate from server when conversation changes.
-  useEffect(() => {
-    // When ensureConversation() flips a freshly-created id into state right
-    // before firing sendMessage(), the request is already in flight. Bail out
-    // before stopping it, or the answer is cut off mid-stream (marked stopped).
-    if (conversationId && skipNextHydrationRef.current) {
-      skipNextHydrationRef.current = false
-      return
-    }
-
+  // Disconnect (GLOSSARY): stop receiving locally. The run keeps going on the
+  // server — this never calls the stop endpoint.
+  const disconnectLocal = useCallback(() => {
+    pendingStopRef.current = false
+    requestAbortRef.current?.abort()
     void stop()
+    dispatchConnection({ type: "reset" })
+    setResumeSnapshot(null)
+  }, [stop])
 
-    if (!conversationId) {
-      setMessages([])
-      setProgressMap(new Map())
-      setIsHydrating(false)
-      return
-    }
+  // Reconnect (GLOSSARY): replay the active run from its start, then follow it.
+  // `on-load` runs on every conversation load (the request doubles as "is a run
+  // active?"); `in-page` follows a dropped connection.
+  const resume = useCallback(
+    (kind: "in-page" | "on-load", conversationId: string) => {
+      resumeKindRef.current = kind
+      submittedAtRef.current = Date.now()
+      lastErrorRef.current = null
+      void resumeStream({ body: { conversationId } })
+    },
+    [resumeStream]
+  )
 
-    const generation = ++hydrationGenRef.current
-    setIsHydrating(true)
-
-    const controller = new AbortController()
-    const load = async () => {
+  const loadConversation = useCallback(
+    async (conversationId: string, signal?: AbortSignal) => {
+      const generation = ++hydrationGenRef.current
+      setIsHydrating(true)
       try {
         const data = await httpClient.get<{ conversation?: { messages?: StoredMessage[] } }>(
           `/api/conversations/${conversationId}`,
-          { signal: controller.signal }
+          { signal }
         )
         if (generation !== hydrationGenRef.current) return
-        setMessages(hydrateFromStored(data?.conversation?.messages ?? []))
+        const stored = data?.conversation?.messages ?? []
+        setMessages(hydrateFromStored(stored))
         setProgressMap(new Map())
+        setResumeSnapshot(null)
+        // An active run's answer is stored only when it ends, so a run can be
+        // active only if the last stored message is the user's.
+        if (stored[stored.length - 1]?.role === "user") resume("on-load", conversationId)
       } catch (err) {
         if ((err as Error)?.name === "AbortError") return
         if (generation !== hydrationGenRef.current) return
@@ -409,35 +570,125 @@ export function useChatStream({
           setIsHydrating(false)
         }
       }
-    }
-    void load()
+    },
+    [resume, setMessages]
+  )
 
+  // onFinish is bound once by useChat; it reaches the latest loader through a ref.
+  const reloadRef = useRef(() => {})
+  reloadRef.current = () => {
+    const id = requestContextRef.current.conversationId
+    if (id) void loadConversation(id)
+  }
+
+  // Hydrate from server when conversation changes.
+  useEffect(() => {
+    // When ensureConversation() flips a freshly-created id into state right
+    // before firing sendMessage(), the request is already in flight. Bail out
+    // before disconnecting it, or the answer is cut off mid-stream.
+    if (conversationId && skipNextHydrationRef.current) {
+      skipNextHydrationRef.current = false
+      return
+    }
+
+    // Switching conversations only disconnects: the other run keeps going.
+    disconnectLocal()
+
+    if (!conversationId) {
+      hydrationGenRef.current++
+      setMessages([])
+      setProgressMap(new Map())
+      setIsHydrating(false)
+      return
+    }
+
+    const controller = new AbortController()
+    void loadConversation(conversationId, controller.signal)
     return () => {
       controller.abort()
     }
-  }, [conversationId, setMessages, stop])
+  }, [conversationId, disconnectLocal, loadConversation, setMessages])
 
+  // Run the scheduled reconnect attempt. One timer at a time: every state change
+  // clears the previous one, and none is armed while an attempt is in flight.
+  useEffect(() => {
+    if (connection.status !== "reconnecting" || connection.inFlight) return
+    const timer = setTimeout(() => {
+      const id = requestContextRef.current.conversationId
+      if (!id) return
+      dispatchConnection({ type: "attempt_started" })
+      // Full replay: drop the partial answer first, or the replay would be merged
+      // into it and repeat its text and citations. It stays on screen meanwhile.
+      const last = chatMessagesRef.current[chatMessagesRef.current.length - 1]
+      if (last?.role === "assistant") {
+        setResumeSnapshot(last)
+        setMessages(chatMessagesRef.current.slice(0, -1))
+        freshProgressIdsRef.current.add(last.id)
+      }
+      resume("in-page", id)
+    }, connection.delayMs)
+    return () => clearTimeout(timer)
+  }, [connection, resume, setMessages])
+
+  // Unmount disconnects too: abort the in-flight request, including a reconnect
+  // GET that useChat's own cleanup can't reach. The run keeps going.
+  useEffect(() => () => requestAbortRef.current?.abort(), [])
+
+  // Back online: retry now instead of waiting out the backoff.
+  useEffect(() => {
+    const onOnline = () => dispatchConnection({ type: "online" })
+    window.addEventListener("online", onOnline)
+    return () => window.removeEventListener("online", onOnline)
+  }, [])
+
+  // Stop (GLOSSARY): end the run on the server, then disconnect locally. The
+  // partial answer is saved as the turn.
   const handleStop = useCallback(() => {
     if (!isLoading) return
-    void stop()
-  }, [isLoading, stop])
+    const id = requestContextRef.current.conversationId
+    if (isStreaming && !runStartedRef.current) {
+      // The run id isn't known until the response headers arrive; the transport
+      // sends the stop then.
+      pendingStopRef.current = true
+      return
+    }
+    if (id && runIdRef.current) requestStop(id, runIdRef.current)
+    if (!isStreaming && resumeSnapshot) {
+      // Stopped while reconnecting: keep the partial answer as shown.
+      const snapshot = resumeSnapshot
+      setMessages((prev) => (prev.some((m) => m.id === snapshot.id) ? prev : [...prev, snapshot]))
+      updateProgress(snapshot.id, (prev) => ({
+        ...prev,
+        completedAt: Date.now(),
+        currentStage: "stopped",
+        failedStage: getLastActiveStage(prev),
+      }))
+    }
+    disconnectLocal()
+  }, [disconnectLocal, isLoading, isStreaming, requestStop, resumeSnapshot, setMessages, updateProgress])
+
+  const manualReconnect = useCallback(() => {
+    dispatchConnection({ type: "manual_reconnect" })
+  }, [])
 
   const skipNextHydration = useCallback(() => {
     skipNextHydrationRef.current = true
   }, [])
 
   const sendMessage = useCallback(
-    async (text: string, overrideConversationId?: string) => {
+    async (text: string, overrideConversationId?: string): Promise<SendResult> => {
       const trimmedText = text.trim()
       const effectiveConvId = overrideConversationId ?? conversationId
-      if (!trimmedText || isLoading || !effectiveConvId) return
+      if (!trimmedText || isLoading || !effectiveConvId) return "sent"
 
       submittedAtRef.current = Date.now()
       lastErrorRef.current = null
+      lastSendConflictedRef.current = false
       requestAnimationFrame(() => {
         scrollToBottom()
       })
       await sendChatMessage({ text: trimmedText }, { body: { conversationId: effectiveConvId } })
+      return lastSendConflictedRef.current ? "active_run_exists" : "sent"
     },
     [conversationId, isLoading, scrollToBottom, sendChatMessage]
   )
@@ -463,7 +714,9 @@ export function useChatStream({
     citationsMap,
     retrievedChunksMap,
     progressMap,
+    connection,
     handleStop,
+    manualReconnect,
     sendMessage,
     regenerateFrom,
     skipNextHydration,

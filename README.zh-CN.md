@@ -223,6 +223,8 @@ API 接口在 `app/api/` 下（auth、workspaces、knowledge bases、files、con
 
 响应是 AI SDK 的 UI Message Stream（[ADR-014](./docs/adr/014.ai-sdk-ui-message-stream.md)）：`start`（助手消息 id + `requestId`）→ `data-progress*` → `data-citations`（检索到内容时）→ `text-delta*` → `finish`（或带错误码的 `error`）；会话标题自动生成时额外推送 `data-title`。客户端用 `useChat` 消费。
 
+断线不会中止回答（[ADR-015](./docs/adr/015.in-process-resumable-stream.md)）：生成登记在进程内注册表里，客户端按退避策略通过 `GET /api/chat/stream/[conversationId]` 重连（先完整重放再跟随实时输出），停止是显式的 `DELETE ...?runId=`。一个对话同一时刻最多一个进行中的生成（第二次请求返回 `409 active_run_exists`）。前提是只跑单个长驻 Node 进程。
+
 hybrid 仍是默认关闭的实验功能：可复现的 `olympus-zh` A/B 显示命中率与 Hit@5（旧口径） 都没有提升；原始排序指标有升有降，生产 rerank 后质量基本持平，而本轮平均延迟增加 11.7%、p50 增加 18.7%。详见[实测 A/B 报告](./docs/evals/hybrid-ab-2026-07-10.md)与 [ADR-010](./docs/adr/010.hybrid-search-rrf-gated.md)。
 
 ### 检索 metadata 过滤器
