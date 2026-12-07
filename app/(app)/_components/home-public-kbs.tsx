@@ -127,7 +127,7 @@ export function PublicKnowledgeBases({
           {t.publicKnowledgeBases}
         </h2>
         {kbs !== null && (
-          <span className="font-mono text-xs text-muted-foreground">
+          <span className="font-sans tabular-nums text-xs text-muted-foreground">
             {t.kbCountLabel.replace("{count}", String(kbs.length))}
           </span>
         )}
@@ -141,9 +141,9 @@ export function PublicKnowledgeBases({
           ))}
         </div>
       ) : loadFailed ? (
-        <p className="py-6 font-mono text-sm text-muted-foreground">{t.publicKbLoadFailed}</p>
+        <p className="py-6 font-sans text-sm text-muted-foreground">{t.publicKbLoadFailed}</p>
       ) : kbs.length === 0 ? (
-        <p className="py-6 font-mono text-sm text-muted-foreground">{t.publicKbEmpty}</p>
+        <p className="py-6 font-sans text-sm text-muted-foreground">{t.publicKbEmpty}</p>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,330px),1fr))] gap-4">
           {kbs.map((kb, index) => {
@@ -177,7 +177,7 @@ export function PublicKnowledgeBases({
                   {kb.description || " "}
                 </p>
 
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-sans tabular-nums text-[11px] text-muted-foreground">
                   <span className="truncate">{displayWorkspaceName(kb.workspaceName, t)}</span>
                   <span className="h-0.75 w-0.75 shrink-0 rounded-full bg-border" />
                   <span className="shrink-0">

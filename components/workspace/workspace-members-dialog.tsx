@@ -276,7 +276,7 @@ export function WorkspaceMembersDialog({
                       </SelectContent>
                     </Select>
                   ) : (
-                    <Badge variant={roleBadgeVariant(member.role)} className="shrink-0 font-mono text-[10px]">
+                    <Badge variant={roleBadgeVariant(member.role)} className="shrink-0 font-sans text-[10px]">
                       {roleLabel(member.role)}
                     </Badge>
                   )}
@@ -299,7 +299,7 @@ export function WorkspaceMembersDialog({
           {/* Invite codes (owner/admin only) */}
           {canManageInvites && !isLoading && (
             <div className="mt-2 border-t border-border pt-4">
-              <p className="mb-3 font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+              <p className="mb-3 font-sans text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
                 {t.invitesTitle}
               </p>
               <div className="flex flex-wrap items-center gap-2">
@@ -368,11 +368,11 @@ export function WorkspaceMembersDialog({
                       </code>
                       <Badge
                         variant={roleBadgeVariant(invite.role)}
-                        className="shrink-0 font-mono text-[10px]"
+                        className="shrink-0 font-sans text-[10px]"
                       >
                         {roleLabel(invite.role)}
                       </Badge>
-                      <span className="hidden shrink-0 font-mono text-[10px] text-muted-foreground sm:inline">
+                      <span className="hidden shrink-0 font-sans tabular-nums text-[10px] text-muted-foreground sm:inline">
                         {formatExpiry(invite.expiresAt)}
                       </span>
                       <Button

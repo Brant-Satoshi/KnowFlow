@@ -46,7 +46,7 @@ export function WorkspaceSwitcher({
         <Button
           variant="ghost"
           aria-label={t.workspaceSwitcherLabel}
-          className="h-8 cursor-pointer rounded-full px-3.5 font-mono text-xs font-medium tracking-wide"
+          className="h-8 cursor-pointer rounded-full px-3.5 font-sans text-xs font-medium tracking-wide"
         >
           <Building2 className="h-3.5 w-3.5" />
           <span className="hidden max-w-28 truncate sm:inline">
@@ -55,7 +55,7 @@ export function WorkspaceSwitcher({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60 rounded-xl p-1.5">
-        <DropdownMenuLabel className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+        <DropdownMenuLabel className="font-sans text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
           {t.workspacesLabel}
         </DropdownMenuLabel>
         <DropdownMenuRadioGroup

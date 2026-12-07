@@ -713,7 +713,7 @@ export function DatasetTab({
             <div className="min-w-0 mr-auto">
               <div className="flex items-baseline gap-3 flex-wrap">
                 <span className="text-[16px] font-sans font-semibold">{detail.name}</span>
-                <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                <span className="font-sans text-[11px] tabular-nums text-muted-foreground">
                   {evalT.dsCapNote
                     .replace('{count}', String(detail.caseCount))
                     .replace('{limit}', String(MAX_GOLDSET_CASES))}

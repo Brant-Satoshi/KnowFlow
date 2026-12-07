@@ -15,7 +15,7 @@ export function navItemClass(active: boolean) {
 
 export function SidebarSectionLabel({ children }: { children: ReactNode }) {
   return (
-    <div className="px-2 pt-2 pb-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground/70">
+    <div className="px-2 pt-2 pb-1 font-sans text-[10px] uppercase tracking-widest text-muted-foreground/70">
       {children}
     </div>
   )
@@ -53,7 +53,7 @@ export function SidebarBody({
         />
         <div className="min-w-0 flex-1 leading-tight">
           <div className="truncate font-sans text-[12.5px] text-foreground">{footerTitle}</div>
-          <div className="truncate font-mono text-[10.5px] text-muted-foreground">{footerSubtitle}</div>
+          <div className="truncate font-sans text-[10.5px] text-muted-foreground">{footerSubtitle}</div>
         </div>
         <SettingsMenu side="top" align="start" />
       </div>

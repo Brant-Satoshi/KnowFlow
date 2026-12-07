@@ -111,7 +111,7 @@ function RecentsStrip({
 
   return (
     <div className="mb-8">
-      <p className="mb-3 font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+      <p className="mb-3 font-sans text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
         {t.recentlyOpened}
       </p>
       <div className="flex flex-wrap gap-2">
@@ -123,7 +123,7 @@ function RecentsStrip({
               className="flex cursor-pointer items-center gap-2 px-3.5 py-2"
             >
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-(--card-accent-0)" />
-              <span className="max-w-40 truncate font-mono text-xs font-medium text-foreground">{kb.name}</span>
+              <span className="max-w-40 truncate font-sans text-xs font-medium text-foreground">{kb.name}</span>
             </Link>
             <button
               onClick={() => onRemove(kb.id)}
@@ -230,7 +230,7 @@ function KBCard({
         <span className="flex items-center justify-between pr-7 font-mono text-[11px] font-medium text-muted-foreground">
           {volNum}
           {kb.visibility === "public" && (
-            <span className="flex items-center gap-1 text-[10px] text-primary">
+            <span className="flex items-center gap-1 font-sans text-[10px] text-primary">
               <Globe className="size-3" />
               {t.publicBadge}
             </span>
@@ -241,7 +241,7 @@ function KBCard({
             {kb.name}
           </p>
           <div className="mt-2.5 flex items-center justify-between">
-            <p className="font-mono text-[11px] text-muted-foreground">{formatDate(kb.updatedAt, language)}</p>
+            <p className="font-sans tabular-nums text-[11px] text-muted-foreground">{formatDate(kb.updatedAt, language)}</p>
             <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
           </div>
         </div>
@@ -258,7 +258,7 @@ function NewKBCard({ onClick, label }: { onClick: () => void; label: string }) {
       className="flex h-40 w-full cursor-pointer flex-col items-center justify-center gap-2.5 rounded-2xl border border-dashed border-foreground/15 bg-transparent text-muted-foreground transition-colors hover:border-foreground/25 hover:bg-card/60 sm:h-55 dark:border-foreground/10 dark:hover:border-foreground/20 dark:hover:bg-card/60"
     >
       <span className="font-display text-[44px] font-light italic leading-none text-muted-foreground/50">+</span>
-      <span className="font-mono text-[10px] font-medium uppercase tracking-widest text-muted-foreground/70">
+      <span className="font-sans text-[10px] font-medium uppercase tracking-widest text-muted-foreground/70">
         {label}
       </span>
     </button>
@@ -615,7 +615,7 @@ function MemberHome() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t.searchPlaceholder}
-              className="flex-1 bg-transparent font-mono text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
+              className="flex-1 bg-transparent font-sans text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
             />
             {searchQuery && (
               <button
@@ -648,7 +648,7 @@ function MemberHome() {
               <h2 className="font-sans text-xl font-semibold tracking-[-0.01em] text-foreground">
                 {t.myKnowledgeBases}
               </h2>
-              <span className="font-mono text-xs text-muted-foreground">
+              <span className="font-sans tabular-nums text-xs text-muted-foreground">
                 {t.kbCountLabel.replace("{count}", String(filteredKnowledgeBases.length))}
               </span>
             </div>
@@ -699,7 +699,7 @@ function MemberHome() {
           )}
 
           {!isLoading && filteredKnowledgeBases.length === 0 && searchQuery && (
-            <p className="mt-12 text-center font-mono text-sm text-muted-foreground">
+            <p className="mt-12 text-center font-sans text-sm text-muted-foreground">
               {t.noResults.replace("{query}", searchQuery)}
             </p>
           )}

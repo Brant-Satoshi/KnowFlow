@@ -100,7 +100,7 @@ function StatusBadge({ status, label }: { status: string; label: string }) {
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-[5px] px-1.75 py-0.5 font-mono text-[10px] font-medium tracking-wider",
+        "inline-flex shrink-0 items-center gap-1 rounded-[5px] px-1.75 py-0.5 font-sans text-[10px] font-medium tracking-wider",
         statusStyles[status] ?? statusStyles.indexed,
       )}
     >
@@ -242,7 +242,7 @@ export function KnowledgePanel({
                         </TooltipTrigger>
                         <TooltipContent
                           side={side === "right" ? "left" : "right"}
-                          className="max-w-55 wrap-break-word font-mono text-[12px]"
+                          className="max-w-55 wrap-break-word font-sans text-[12px]"
                         >
                           {file.name}
                         </TooltipContent>
@@ -341,7 +341,7 @@ export function KnowledgePanel({
                       <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
                         {t.panelDocumentsLabel}
                       </p>
-                      <span className="font-mono text-[10px] text-muted-foreground">
+                      <span className="font-sans tabular-nums text-[10px] text-muted-foreground">
                         {(files.length === 1 ? t.panelFileCount : t.panelFileCountPlural).replace("{count}", String(files.length))}
                       </span>
                     </div>
@@ -413,7 +413,7 @@ export function KnowledgePanel({
                               <FileExtBadge name={file.name} />
                               <div className="min-w-0 flex-1">
                                 <p
-                                  className="truncate font-mono text-[12.5px] font-medium text-foreground"
+                                  className="truncate font-sans text-[12.5px] font-medium text-foreground"
                                   title={file.name}
                                 >
                                   {file.name}

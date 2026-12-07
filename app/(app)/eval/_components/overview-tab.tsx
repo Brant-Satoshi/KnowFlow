@@ -86,7 +86,7 @@ function Leaderboard({
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-[12.5px]">
           <thead>
-            <tr className="text-right font-mono text-[10.5px] uppercase tracking-[0.04em] text-muted-foreground">
+            <tr className="text-right font-sans text-[10.5px] uppercase tracking-[0.04em] text-muted-foreground">
               <th className="text-left font-medium py-2.5 px-4 border-t border-border">{evalT.leaderboardConfig}</th>
               {LEADERBOARD_SPECS.map(s => (
                 <th key={s.key} className="font-medium py-2.5 px-2.5 border-t border-border whitespace-nowrap">
@@ -115,7 +115,7 @@ function Leaderboard({
                       </span>
                       {run.filter && (
                         <span
-                          className="font-mono text-[9.5px] rounded-md px-1.5 py-px border border-border text-muted-foreground"
+                          className="font-sans text-[9.5px] rounded-md px-1.5 py-px border border-border text-muted-foreground"
                           title={filterSummary(run.filter, evalT)}
                         >
                           {evalT.filterActiveBadge}
@@ -123,7 +123,7 @@ function Leaderboard({
                       )}
                       {ri === 0 && history.length > 1 && (
                         <span
-                          className="font-mono text-[9.5px] rounded-md px-1.5 py-px ml-0.5"
+                          className="font-sans text-[9.5px] rounded-md px-1.5 py-px ml-0.5"
                           style={{ color: EVAL_POSITIVE_INK, border: '1px solid color-mix(in srgb, hsl(var(--success)) 35%, transparent)', background: 'color-mix(in srgb, hsl(var(--success)) 10%, transparent)' }}
                         >
                           {evalT.bestLabel}

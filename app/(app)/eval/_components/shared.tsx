@@ -337,7 +337,7 @@ export function GradeBadge({ grade, label }: { grade: number; label: string }) {
   const c = palette[grade] ?? palette[0];
   return (
     <span
-      className="text-[10px] font-mono font-medium px-1.5 py-0.5 border rounded-md tabular-nums shrink-0"
+      className="text-[10px] font-sans font-medium px-1.5 py-0.5 border rounded-md tabular-nums shrink-0"
       style={{ color: c.fg, backgroundColor: c.bg, borderColor: c.bd }}
       title={`${label} ${grade}`}
     >
@@ -374,7 +374,7 @@ export function AnswerPanel({
   const isEmpty = !text;
   return (
     <div className="flex flex-col min-w-0">
-      <div className="text-[10.5px] font-mono font-medium uppercase tracking-wide text-muted-foreground mb-2.5">{label}</div>
+      <div className="text-[10.5px] font-sans font-medium uppercase tracking-wide text-muted-foreground mb-2.5">{label}</div>
       <p
         className={`text-[12.5px] font-sans leading-relaxed whitespace-pre-wrap ${
           isEmpty ? 'text-muted-foreground/70 italic' : 'text-foreground/85'
@@ -438,7 +438,7 @@ export function RetrievedChunks({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap mb-1">
-                      <p className="text-[11px] font-mono text-muted-foreground tabular-nums">
+                      <p className="text-[11px] font-sans text-muted-foreground tabular-nums">
                         [{String(i + 1).padStart(2, '0')}] {chunk.fileName}
                       </p>
                       {typeof grade === 'number' && <GradeBadge grade={grade} label={evalT.gradeLabel} />}
@@ -494,7 +494,7 @@ function GoldsetIssueRow({ issue, evalT }: { issue: GoldsetIssue; evalT: EvalTra
       }}
     >
       <span
-        className="text-[10px] font-mono font-medium uppercase tracking-wide px-1.5 py-0.5 rounded-md shrink-0"
+        className="text-[10px] font-sans font-medium uppercase tracking-wide px-1.5 py-0.5 rounded-md shrink-0"
         style={{ color: ink, border: `1px solid color-mix(in srgb, ${fill} 35%, transparent)` }}
       >
         {isError ? evalT.datasetSeverityError : evalT.datasetSeverityWarning}
@@ -524,7 +524,7 @@ function GoldsetIssueLayer({
   );
   return (
     <div className="bg-card border border-border rounded-xl p-4">
-      <div className="text-[11px] font-mono uppercase tracking-wide text-muted-foreground mb-3">{title}</div>
+      <div className="text-[11px] font-sans uppercase tracking-wide text-muted-foreground mb-3">{title}</div>
       {sorted.length === 0 ? (
         <p className="text-[12.5px] font-sans" style={{ color: EVAL_POSITIVE_INK }}>✓ {evalT.validateLayerClean}</p>
       ) : (

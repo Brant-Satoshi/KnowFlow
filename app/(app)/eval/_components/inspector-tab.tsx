@@ -58,7 +58,7 @@ function QueryDetail({ c, evalT }: { c: EvalCaseResult; evalT: EvalTranslationKe
       <div className="bg-card border border-border rounded-xl p-4.5">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="font-mono text-[10.5px] uppercase text-muted-foreground mb-1.5">
+            <div className="font-sans text-[10.5px] uppercase text-muted-foreground mb-1.5">
               {evalT.queryLabel} · {c.caseId}
             </div>
             <div className="text-[19px] font-sans font-semibold leading-snug tracking-[-0.01em]">{c.question}</div>
