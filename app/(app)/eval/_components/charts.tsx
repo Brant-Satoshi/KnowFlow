@@ -196,7 +196,7 @@ export function ScatterChart({
                   strokeWidth={best ? 2 : 1.6}
                 />
                 {best && (
-                  <text x={mapX(p.x)} y={mapY(p.y) - r - 5} textAnchor="middle" className="fill-foreground" style={{ fontSize: 9, fontFamily: 'var(--font-mono)' }}>
+                  <text x={mapX(p.x)} y={mapY(p.y) - r - 5} textAnchor="middle" className="fill-foreground" style={{ fontSize: 9, fontFamily: 'var(--font-sans)' }}>
                     {evalT.bestLabel}
                   </text>
                 )}
@@ -204,7 +204,7 @@ export function ScatterChart({
             );
           })}
         </svg>
-        <div className="font-mono text-[10px] text-muted-foreground text-center mt-0.5">{evalT.scatterAxisLatency}</div>
+        <div className="font-sans text-[10px] text-muted-foreground text-center mt-0.5">{evalT.scatterAxisLatency}</div>
       </div>
     </ChartCard>
   );

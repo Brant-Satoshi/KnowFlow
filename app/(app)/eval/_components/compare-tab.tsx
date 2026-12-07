@@ -60,7 +60,7 @@ function LineageBadge({
   const status = datasetRunStatus(run, datasets);
   if (!status) return null;
   return (
-    <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded-md border border-border text-muted-foreground shrink-0">
+    <span className="text-[10px] font-sans uppercase px-1.5 py-0.5 rounded-md border border-border text-muted-foreground shrink-0">
       {status === 'deleted' ? evalT.datasetDeletedBadge : evalT.datasetChangedBadge}
     </span>
   );
@@ -182,7 +182,7 @@ export function CompareTab({
           <div className="bg-card border border-border rounded-xl overflow-hidden">
             <div className="text-[14.5px] font-sans font-semibold px-4 pt-3.5 pb-3">{evalT.compareConfigTitle}</div>
             <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-[12.5px] font-mono">
+            <table className="w-full border-collapse text-[12.5px] font-sans tabular-nums">
               <thead>
                 <tr className="text-left font-mono text-[10.5px] uppercase text-muted-foreground">
                   <th className="py-2 px-4 font-medium border-t border-border w-[26%]" />
@@ -219,7 +219,7 @@ export function CompareTab({
                   <div className="flex items-center justify-between text-[12.5px] font-sans mb-2">
                     <span>{evalT[spec.labelKey]}</span>
                     {ld && (
-                      <span className="font-mono text-[11px]" style={{ color: RUN_COLORS[ld.idx] }}>
+                      <span className="font-sans text-[11px]" style={{ color: RUN_COLORS[ld.idx] }}>
                         {RUN_LETTERS[ld.idx]} {evalT.compareLeads} {ld.text}
                       </span>
                     )}

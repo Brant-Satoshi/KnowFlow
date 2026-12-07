@@ -263,7 +263,7 @@ function EvalPageContent() {
             <div className="flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center md:gap-3">
               <div className="flex items-baseline gap-3 md:mr-auto">
                 <span className="text-[15px] font-sans font-semibold">{titles[activeTab]}</span>
-                {kbLabel && <span className="font-mono text-[11px] text-muted-foreground truncate max-w-[40vw]">{kbLabel}</span>}
+                {kbLabel && <span className="font-sans text-[11px] text-muted-foreground truncate max-w-[40vw]">{kbLabel}</span>}
               </div>
 
               {!loadingKbs && knowledgeBases.length > 0 && (

@@ -22,7 +22,7 @@ function SourceBadge({ chunk, t }: { chunk: RetrievedChunk; t: ChatT }) {
             openPreview?.({ fileId: chunk.fileId, fileName: chunk.fileName, chunkId: chunk.chunkId })
           }
           disabled={openPreview == null}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] border border-border bg-secondary px-2.5 py-1 font-mono text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground disabled:cursor-default"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] border border-border bg-secondary px-2.5 py-1 font-sans tabular-nums text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground disabled:cursor-default"
         >
           <span className="text-[9.5px] text-muted-foreground/70">[{chunk.index}]</span>
           <span className="max-w-[18rem] truncate">{chunk.fileName}</span>
