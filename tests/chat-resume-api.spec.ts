@@ -185,6 +185,9 @@ test.describe("Chat — resumable runs and explicit stop (real services)", () =>
     const conversationId = await createConversation(request, kbId)
     const first = await startAsk(cookie, kbId, conversationId, LONG_QUESTION)
 
+    // Sent as soon as `start` arrives, so it lands while the first run is still
+    // in retrieval (embedding + rerank round trips): no model is fast enough to
+    // have finished by then.
     const second = await request.post("/api/chat/stream", {
       data: { message: "Who is the lead researcher?", knowledgeBaseId: kbId, conversationId },
     })
@@ -244,23 +247,52 @@ test.describe("Chat — resumable runs and explicit stop (real services)", () =>
   })
 
   test("stop aborts the active run and keeps the partial answer; it is idempotent", async ({ request }) => {
-    const conversationId = await createConversation(request, kbId)
-    const first = await startAsk(cookie, kbId, conversationId, LONG_QUESTION)
-    await first.stream.readUntil((c) => c.type === "text-delta")
-
-    const stopped = await stopRun(request, conversationId, first.runId)
+    // Stopping after the first token covers the partial answer, but whether the
+    // run is still going by then depends on the model: a fast one (DeepSeek on
+    // the short Olympus brief) can finish the whole answer before the stop
+    // lands. So branch on what the server says happened instead of on timing.
+    let conversationId = await createConversation(request, kbId)
+    let run = await startAsk(cookie, kbId, conversationId, LONG_QUESTION)
+    await run.stream.readUntil((c) => c.type === "text-delta")
+    let stopped = await stopRun(request, conversationId, run.runId)
     expect(stopped.status).toBe(200)
-    expect(stopped.body.data).toEqual({ stopped: true })
 
-    // The run ends cleanly: the partial text, then `finish`, no error part.
-    const chunks = await first.stream.readToEnd()
-    expect(chunks.at(-1)?.type).toBe("finish")
-    expect(chunks.some((c) => c.type === "error")).toBe(false)
+    if (stopped.body.data.stopped) {
+      // Stopped mid-answer: the partial text, then `finish`, no error part, and
+      // exactly that partial text is what was stored.
+      const chunks = await run.stream.readToEnd()
+      expect(chunks.at(-1)?.type).toBe("finish")
+      expect(chunks.some((c) => c.type === "error")).toBe(false)
+      const partial = textOf(chunks)
+      expect(partial.length).toBeGreaterThan(0)
+      const stored = await waitForStoredAnswer(request, conversationId, run.runId)
+      expect(stored.content).toBe(partial)
+    } else {
+      // The model outran the stop. Nothing was there to stop, and nothing was
+      // cut short: the full answer streamed and was stored.
+      expect(stopped.body.data).toEqual({ stopped: false })
+      const chunks = await run.stream.readToEnd()
+      expect(chunks.at(-1)?.type).toBe("finish")
+      const stored = await waitForStoredAnswer(request, conversationId, run.runId)
+      expect(stored.content).toBe(textOf(chunks))
 
-    const stored = await waitForStoredAnswer(request, conversationId, first.runId)
-    expect(stored.content).toBe(textOf(chunks))
+      // Still prove stop aborts an active run, at a point no model can outrun:
+      // right after `start`, while retrieval's embedding call is in flight and
+      // before the LLM is called. No text was produced, so nothing is stored.
+      conversationId = await createConversation(request, kbId)
+      run = await startAsk(cookie, kbId, conversationId, LONG_QUESTION)
+      stopped = await stopRun(request, conversationId, run.runId)
+      expect(stopped.status).toBe(200)
+      expect(stopped.body.data).toEqual({ stopped: true })
+      const stoppedChunks = await run.stream.readToEnd()
+      expect(stoppedChunks.at(-1)?.type).toBe("finish")
+      expect(stoppedChunks.some((c) => c.type === "error")).toBe(false)
+      expect(textOf(stoppedChunks)).toBe("")
+      const messages = await listMessages(request, conversationId)
+      expect(messages.map((m) => m.role)).toEqual(["user"])
+    }
 
-    const again = await stopRun(request, conversationId, first.runId)
+    const again = await stopRun(request, conversationId, run.runId)
     expect(again.status).toBe(200)
     expect(again.body.data).toEqual({ stopped: false })
   })
