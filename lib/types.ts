@@ -184,6 +184,24 @@ export interface RetrievedChunk {
   scoreType?: RetrievedChunkScoreType;
 }
 
+/**
+ * The Answer Component of the `show_comparison` Display Tool (ADR-017): what
+ * the model asked to show, and — after `execute` validated it — what renders.
+ * `citations` are this turn's source numbers, the same `[n]` the prose uses.
+ */
+export interface ComparisonRow {
+  aspect: string;
+  /** One value per subject, in `subjects` order. */
+  values: string[];
+  citations: number[];
+}
+
+export interface Comparison {
+  title: string;
+  subjects: string[];
+  rows: ComparisonRow[];
+}
+
 export interface Citation {
   fileId: string;
   chunkId: string;

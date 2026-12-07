@@ -9,6 +9,8 @@ import { useLanguage } from "@/lib/i18n/LanguageContext"
 import type { AssistantProgress } from "@/lib/hooks/use-chat-stream"
 import { isRefusalText } from "@/lib/llm/refusal"
 import type { RetrievedChunk } from "@/lib/types"
+import type { UIMessage } from "ai"
+import { answerSegments } from "@/lib/chat/answer-components"
 
 type ChatT = ReturnType<typeof useLanguage>["t"]
 import { CitationContext, renderWithCitations } from "@/components/chat/inline-citation"
@@ -18,6 +20,7 @@ import { fadeStreamingText } from "@/components/markdown/stream-fade"
 import { MessageActions } from "@/components/chat/message-actions"
 import { ProcessTimeline } from "@/components/chat/process-timeline"
 import { SourcesList } from "@/components/chat/sources-list"
+import { ComparisonTable } from "@/components/chat/comparison-table"
 
 // Citation-processed prose that additionally fades in newly streamed words
 // while the answer is streaming; renders plain once the stream completes.
@@ -92,6 +95,8 @@ function NoCitationTag({ t }: { t: ChatT }) {
 interface AssistantMessageCardProps {
   messageId: string
   text: string
+  /** The message's parts, for rendering prose and Answer Components in order. */
+  parts: UIMessage["parts"]
   isStreaming: boolean
   citations: RetrievedChunk[]
   retrievedChunks: RetrievedChunk[]
@@ -106,6 +111,7 @@ interface AssistantMessageCardProps {
 export const AssistantMessageCard = memo(function AssistantMessageCard({
   messageId,
   text,
+  parts,
   isStreaming,
   citations,
   retrievedChunks,
@@ -115,7 +121,9 @@ export const AssistantMessageCard = memo(function AssistantMessageCard({
 }: AssistantMessageCardProps) {
   const { t } = useLanguage()
 
-  const hasBody = text.length > 0
+  const segments = useMemo(() => answerSegments(parts), [parts])
+  const hasComponent = segments.some((s) => s.kind !== "text")
+  const hasBody = text.length > 0 || hasComponent
   const isFinal =
     progress?.currentStage === "done" ||
     progress?.currentStage === "error" ||
@@ -158,16 +166,27 @@ export const AssistantMessageCard = memo(function AssistantMessageCard({
           <CitationContext.Provider value={citationLookup}>
             <StreamingContext.Provider value={isStreaming}>
               <div className="text-base text-current">
-                {isStreaming ? (
-                  <div className="wrap-break-word leading-7">
-                    <ReactMarkdown components={markdownComponents} remarkPlugins={[remarkGfm]}>
-                      {text}
-                    </ReactMarkdown>
-                  </div>
-                ) : hasBody ? (
-                  <ReactMarkdown components={markdownComponents} remarkPlugins={[remarkGfm]}>
-                    {text}
-                  </ReactMarkdown>
+                {hasBody ? (
+                  segments.map((segment, i) =>
+                    segment.kind === "comparison" ? (
+                      <ComparisonTable
+                        key={segment.part.toolCallId}
+                        part={segment.part}
+                        isStreaming={isStreaming}
+                        t={t}
+                      />
+                    ) : isStreaming ? (
+                      <div key={i} className="wrap-break-word leading-7">
+                        <ReactMarkdown components={markdownComponents} remarkPlugins={[remarkGfm]}>
+                          {segment.text}
+                        </ReactMarkdown>
+                      </div>
+                    ) : (
+                      <ReactMarkdown key={i} components={markdownComponents} remarkPlugins={[remarkGfm]}>
+                        {segment.text}
+                      </ReactMarkdown>
+                    ),
+                  )
                 ) : isEmptyDone ? (
                   <p className="italic text-muted-foreground">{t.process.emptyAnswer}</p>
                 ) : null}

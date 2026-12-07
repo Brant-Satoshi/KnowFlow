@@ -17,6 +17,7 @@ import {
 } from '@/lib/llm/chat';
 import { classifyChatError } from '@/lib/llm/errors';
 import { emitRefusal } from '@/lib/llm/refusal';
+import { createDisplayTools } from '@/lib/llm/tools/show-comparison';
 import { resolveRerankProvider } from '@/lib/models';
 import { assessRetrieval } from '@/lib/rag/refusal-gate';
 import { recallChunks, RETRIEVAL, selectFinalChunks } from '@/lib/rag/retrieve';
@@ -398,6 +399,9 @@ export async function POST(request: NextRequest) {
       await streamLlmAnswer({ send, write }, prompt, run.signal, requestId, {
         history,
         modelId,
+        // Citations in an Answer Component are checked against this turn's
+        // sources, the same numbering as the prose's [n].
+        tools: createDisplayTools(retrievedChunks.length),
         onComplete: async (fullText: string) => {
           if (fullText.length > 0) {
             await appendMessage(

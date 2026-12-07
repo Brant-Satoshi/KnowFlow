@@ -1,0 +1,213 @@
+/**
+ * E2E (UI): the `show_comparison` Answer Component — ADR-017, issue #88
+ *
+ * Every API the chat page calls is mocked (as in batch-upload.spec.ts), and
+ * POST /api/chat/stream is fulfilled with a hand-written UI Message Stream, so
+ * this checks the renderer's side of the tool-part contract without OpenRouter:
+ * prose and component render in part order, component citations resolve and
+ * count as used sources, a failed tool keeps the prose, and labels follow the
+ * language. The model side (a real tool call) is covered by lib/llm/chat.test.ts.
+ */
+import { test, expect, type Page } from "@playwright/test"
+
+const KB_ID = "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+const CONVERSATION_ID = "8b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+const FILE_ID = "9c4d5e6f-7a8b-4c9d-8e1f-2a3b4c5d6e7f"
+
+const ok = (data: unknown) => JSON.stringify({ requestId: "req-mock", ok: true, data })
+
+const chunk = (index: number) => ({
+  index,
+  chunkId: `00000000-0000-4000-8000-00000000000${index}`,
+  fileId: FILE_ID,
+  fileName: "olympus.md",
+  quote: `Quote number ${index}.`,
+  score: 0.9 - index / 10,
+  scoreType: "rerank",
+})
+const CITATIONS = [chunk(1), chunk(2), chunk(3)]
+
+const PROSE = "Zeus rules the sky [1], while Poseidon rules the sea."
+
+const COMPARISON = {
+  title: "Zeus vs Poseidon",
+  subjects: ["Zeus", "Poseidon"],
+  rows: [
+    { aspect: "Domain", values: ["Sky", "Sea"], citations: [2] },
+    { aspect: "Symbol", values: ["Thunderbolt", "Trident"], citations: [] },
+  ],
+}
+
+/** How the tool part ends: validated output, a failed `execute`, or never (the turn ended first). */
+type ToolOutcome = "available" | "error" | "unfinished"
+
+function streamBody(requestId: string, outcome: ToolOutcome): string {
+  const toolCallId = "call-1"
+  const chunks: unknown[] = [
+    { type: "start", messageId: requestId, messageMetadata: { requestId, conversationId: CONVERSATION_ID, model: null } },
+    { type: "data-citations", data: CITATIONS },
+    { type: "text-start", id: "0" },
+    { type: "text-delta", id: "0", delta: PROSE },
+    { type: "text-end", id: "0" },
+    { type: "tool-input-start", toolCallId, toolName: "show_comparison" },
+    { type: "tool-input-available", toolCallId, toolName: "show_comparison", input: COMPARISON },
+    ...(outcome === "available"
+      ? [{ type: "tool-output-available", toolCallId, output: COMPARISON }]
+      : outcome === "error"
+        ? [{ type: "tool-output-error", toolCallId, errorText: "Invalid input" }]
+        : []),
+    { type: "finish", finishReason: "stop" },
+  ]
+  return chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n"
+}
+
+async function mockChatPage(page: Page, outcome: ToolOutcome) {
+  const now = new Date().toISOString()
+  const conversation = {
+    id: CONVERSATION_ID,
+    knowledgeBaseId: KB_ID,
+    title: "New chat",
+    model: null,
+    createdAt: now,
+    updatedAt: now,
+  }
+  await page.route(
+    (url) => url.pathname === "/api/knowledge-bases",
+    (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: ok({
+          knowledgeBase: { id: KB_ID, name: "Display tool e2e", description: "", createdAt: now, updatedAt: now },
+        }),
+      }),
+  )
+  await page.route(
+    (url) => url.pathname === "/api/conversations",
+    (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({ contentType: "application/json", body: ok({ conversation }) })
+        : route.fulfill({ contentType: "application/json", body: ok({ conversations: [] }) }),
+  )
+  await page.route(
+    (url) => url.pathname === `/api/conversations/${CONVERSATION_ID}`,
+    (route) => route.fulfill({ contentType: "application/json", body: ok({ conversation }) }),
+  )
+  await page.route(
+    (url) => url.pathname === "/api/files",
+    (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: ok({
+          files: [
+            {
+              id: FILE_ID,
+              name: "olympus.md",
+              type: "text/markdown",
+              size: 64,
+              status: "indexed",
+              createdAt: now,
+              knowledgeBaseId: KB_ID,
+            },
+          ],
+        }),
+      }),
+  )
+  await page.route(
+    (url) => url.pathname === `/api/files/${FILE_ID}/chunks`,
+    (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: ok({
+          chunkCount: 1,
+          chunks: [{ id: CITATIONS[1].chunkId, fileId: FILE_ID, idx: 0, text: "Zeus rules the sky.", meta: {} }],
+        }),
+      }),
+  )
+  await page.route(
+    (url) => url.pathname === "/api/chat/stream",
+    (route) =>
+      route.fulfill({
+        status: 200,
+        headers: {
+          "content-type": "text/event-stream",
+          "x-vercel-ai-ui-message-stream": "v1",
+          "x-run-id": "run-1",
+        },
+        body: streamBody("req-answer", outcome),
+      }),
+  )
+}
+
+async function ask(page: Page, question: string) {
+  await page.goto(`/knowledge-bases/${KB_ID}/chat`)
+  await page.getByRole("textbox").fill(question)
+  await page.getByRole("button", { name: /^(Send|发送)$/ }).click()
+}
+
+test.describe("Chat — comparison table Answer Component", () => {
+  test("renders after the prose, and its citations count as used sources", async ({ page }) => {
+    await mockChatPage(page, "available")
+    await ask(page, "How do Zeus and Poseidon differ?")
+
+    const answer = page.getByTestId("assistant-message").last()
+    const table = answer.getByTestId("comparison-table")
+    await expect(table).toBeVisible()
+    await expect(table.locator("figcaption")).toHaveText("Zeus vs Poseidon")
+    await expect(table.getByRole("columnheader")).toHaveText(["Aspect", "Zeus", "Poseidon"])
+    await expect(table.getByRole("rowheader").first()).toContainText("Domain")
+    await expect(table.getByRole("cell").first()).toHaveText("Sky")
+
+    // Order: the prose is laid out above the component.
+    const proseBox = await answer.getByText("Zeus rules the sky").boundingBox()
+    const tableBox = await table.boundingBox()
+    expect(proseBox!.y).toBeLessThan(tableBox!.y)
+
+    // The row's citation resolves against this turn's sources.
+    const rowCitation = table.getByTestId("inline-citation")
+    await expect(rowCitation).toHaveAttribute("aria-label", /2 — olympus\.md/)
+    // …and opens that source, like a citation in the prose.
+    await rowCitation.click()
+    await expect(page.getByRole("dialog", { name: "olympus.md" })).toBeVisible()
+    await page.keyboard.press("Escape")
+
+    // Used sources = the prose's [1] ∪ the component's [2]; the uncited [3] is not listed.
+    const sources = page.getByTestId("citation")
+    await expect(sources).toHaveCount(2)
+    await expect(sources.nth(0)).toContainText("[1]")
+    await expect(sources.nth(1)).toContainText("[2]")
+    await expect(page.getByTestId("no-citation-warning")).toHaveCount(0)
+  })
+
+  test("a failed tool shows a notice and keeps the prose", async ({ page }) => {
+    await mockChatPage(page, "error")
+    await ask(page, "How do Zeus and Poseidon differ?")
+
+    const answer = page.getByTestId("assistant-message").last()
+    await expect(answer.getByTestId("comparison-error")).toHaveText("The comparison table could not be shown.")
+    await expect(answer).toContainText("Zeus rules the sky")
+    await expect(answer.getByTestId("comparison-table")).toHaveCount(0)
+    // The turn itself did not fail.
+    await expect(page.getByTestId("chat-error")).toHaveCount(0)
+  })
+
+  test("a component the turn ended before finishing reads as failed, not loading", async ({ page }) => {
+    await mockChatPage(page, "unfinished")
+    await ask(page, "How do Zeus and Poseidon differ?")
+
+    const answer = page.getByTestId("assistant-message").last()
+    await expect(answer.getByTestId("comparison-error")).toBeVisible()
+    await expect(answer.getByTestId("comparison-pending")).toHaveCount(0)
+    await expect(answer).toContainText("Zeus rules the sky")
+  })
+
+  test("labels follow the interface language", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("knowflow-language", "zh"))
+    await mockChatPage(page, "available")
+    await ask(page, "宙斯和波塞冬有什么区别？")
+
+    const table = page.getByTestId("comparison-table")
+    await expect(table.getByRole("columnheader").first()).toHaveText("对比项")
+    // The model's own content is not translated.
+    await expect(table.locator("figcaption")).toHaveText("Zeus vs Poseidon")
+  })
+})

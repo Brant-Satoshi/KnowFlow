@@ -14,6 +14,7 @@ import {
   type ConnectionState,
 } from "@/lib/llm/reconnect-policy"
 import { RUN_ID_HEADER } from "@/lib/llm/ui-stream-response"
+import { componentCitationIndices } from "@/lib/chat/answer-components"
 import type { RefusalReason, RetrievalFilter, RetrievedChunk, StoredMessage } from "@/lib/types"
 
 interface UseChatStreamParams {
@@ -500,7 +501,10 @@ export function useChatStream({
       let derived = sourcesCacheRef.current.get(message)
       if (!derived) {
         const chunks = getRetrievedChunks(message)
+        // Sources the reader can see used: the prose's [n] plus the citations
+        // shown inside Answer Components (ADR-017).
         const used = parseUsedIndices(getMessageText(message))
+        for (const n of componentCitationIndices(message)) used.add(n)
         const cited = chunks.filter((c) => used.has(c.index))
         derived = { retrievedChunks: chunks, citations: cited.length > 0 ? cited : NO_CHUNKS }
         sourcesCacheRef.current.set(message, derived)

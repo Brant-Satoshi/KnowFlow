@@ -1,11 +1,13 @@
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
-import { APICallError, streamText, type UIMessageChunk } from 'ai';
+import { APICallError, stepCountIs, streamText, type ToolSet, type UIMessageChunk } from 'ai';
 import { Chunk } from "../types";
 import { isConversationSummaryQuery, isSummaryQuery } from '../validation';
 import { resolveChatProvider } from '../models';
+import { chatModelSupportsTools } from './catalog';
 import { classifyUpstreamStatus } from './errors';
 import { extractUpstreamMessage, openRouterFetch, readJsonSafe } from './openrouter';
 import { isModelOutput, LLM_TIMEOUTS, withDeadline } from './timeouts';
+import { DISPLAY_TOOL_GUIDANCE } from './tools/show-comparison';
 import {
   buildConversationSummaryPrompt,
   buildQaPrompt,
@@ -68,6 +70,8 @@ export interface StreamLlmAnswerOptions {
   modelId?: string;
   /** Overrides for LLM_TIMEOUTS. Tests use it to compress the deadlines. */
   timeouts?: { connectMs?: number; streamIdleMs?: number };
+  /** Display Tools for this turn (ADR-017); sent only to models flagged `supportsTools`. */
+  tools?: ToolSet;
 }
 
 /** Where an answer goes: the SDK's UI parts, plus the pipeline's own events. */
@@ -144,9 +148,16 @@ export async function streamLlmAnswer(
   });
 
   try {
+    const tools = options?.tools && chatModelSupportsTools(provider.model) ? options.tools : undefined;
     const result = streamText({
       model: openrouter.chat(provider.model),
-      messages: llmMessages,
+      messages: tools
+        ? [{ role: 'system' as const, content: DISPLAY_TOOL_GUIDANCE }, ...llmMessages]
+        : llmMessages,
+      tools,
+      // Display Tools run locally and their result is not fed back: one model
+      // call per answer (ADR-017).
+      stopWhen: stepCountIs(1),
       abortSignal: deadline.signal,
       // One request per answer, as before: a retry would re-bill and re-stream.
       maxRetries: 0,

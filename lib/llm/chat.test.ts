@@ -8,6 +8,7 @@ process.env.OPENROUTER_API_KEY = 'test-key';
 import type { UIMessageChunk } from 'ai';
 import { streamLlmAnswer } from './chat';
 import { classifyChatError } from './errors';
+import { createDisplayTools } from './tools/show-comparison';
 
 type Sent = { event: string; data: Record<string, unknown> };
 
@@ -293,4 +294,108 @@ test('an error payload inside a 200 stream fails the turn but keeps the partial 
   assert.equal(c.sent.some((s) => s.event === 'done'), false);
   const types = c.chunks.map((ch) => ch.type);
   assert.ok(types.lastIndexOf('text-delta') < types.lastIndexOf('text-end'));
+});
+
+function sseRaw(payload: unknown): Uint8Array {
+  return encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+/** Prose, then one show_comparison call streamed in two argument fragments. */
+function proseThenComparison(controller: ReadableStreamDefaultController<Uint8Array>) {
+  const args = JSON.stringify({
+    title: 'Zeus vs Poseidon',
+    subjects: ['Zeus', 'Poseidon'],
+    rows: [{ aspect: 'Domain', values: ['Sky', 'Sea'], citations: [1, 9] }],
+  });
+  controller.enqueue(sseData('They rule different realms [1].'));
+  controller.enqueue(
+    sseRaw({
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              { index: 0, id: 'call_1', type: 'function', function: { name: 'show_comparison', arguments: '' } },
+            ],
+          },
+        },
+      ],
+    }),
+  );
+  for (const piece of [args.slice(0, 20), args.slice(20)]) {
+    controller.enqueue(
+      sseRaw({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: piece } }] } }] }),
+    );
+  }
+  controller.enqueue(sseRaw({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] }));
+  controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+  controller.close();
+}
+
+function requestBody(fetchMock: Mock<typeof fetch>): Record<string, unknown> {
+  const init = fetchMock.mock.calls[0].arguments[1] as RequestInit;
+  return JSON.parse(String(init.body));
+}
+
+test('a tool-capable model streams prose, then a validated comparison component', async () => {
+  const fetchMock = fakeFetch(proseThenComparison);
+  const c = collector();
+  const persisted: string[] = [];
+
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-9', {
+    modelId: 'anthropic/claude-haiku-4-5',
+    tools: createDisplayTools(2),
+    onComplete: (text) => {
+      persisted.push(text);
+    },
+  });
+
+  const body = requestBody(fetchMock);
+  assert.ok(Array.isArray(body.tools) && body.tools.length === 1);
+  // The prompt tells the model when to use it, ahead of the question.
+  const [first] = body.messages as { role: string; content: unknown }[];
+  assert.equal(first.role, 'system');
+  assert.match(JSON.stringify(first.content), /show_comparison/);
+
+  const types = c.chunks.map((ch) => ch.type);
+  const textEnd = types.lastIndexOf('text-delta');
+  assert.ok(textEnd >= 0 && textEnd < types.indexOf('tool-input-start'));
+  assert.ok(types.indexOf('tool-input-start') < types.indexOf('tool-input-available'));
+  assert.ok(types.indexOf('tool-input-available') < types.indexOf('tool-output-available'));
+
+  // The component renders from the validated output: [9] pointed past the two
+  // sources this turn retrieved, so it is gone; [1] stays.
+  const output = c.chunks.find((ch) => ch.type === 'tool-output-available') as { output: unknown };
+  assert.deepEqual(output.output, {
+    title: 'Zeus vs Poseidon',
+    subjects: ['Zeus', 'Poseidon'],
+    rows: [{ aspect: 'Domain', values: ['Sky', 'Sea'], citations: [1] }],
+  });
+
+  // One model call: the tool result is not fed back for a second step.
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(c.sent.at(-1)?.event, 'done');
+  assert.deepEqual(persisted, ['They rule different realms [1].']);
+});
+
+test('a model without tool support gets no tools in its request', async () => {
+  const fetchMock = fakeFetch((controller) => {
+    controller.enqueue(sseData('Plain answer.'));
+    controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+    controller.close();
+  });
+  const c = collector();
+
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-10', {
+    modelId: 'meta-llama/llama-3.3-70b-instruct:free',
+    tools: createDisplayTools(2),
+  });
+
+  const body = requestBody(fetchMock);
+  assert.equal(body.tools, undefined);
+  // Nor the guidance about them: the prompt is exactly the plain one.
+  assert.deepEqual(
+    (body.messages as { role: string }[]).map((m) => m.role),
+    ['user'],
+  );
+  assert.equal(c.text().join(''), 'Plain answer.');
 });

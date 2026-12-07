@@ -12,10 +12,11 @@
  */
 import type { Chunk } from '@/lib/types';
 import { generateAnswer } from '@/lib/llm/chat';
-import { DEFAULT_CHAT_MODEL_ID } from '@/lib/llm/catalog';
 
 /** Cheap, deterministic-ish model for grading. Overridable, no new required env. */
-const JUDGE_MODEL = process.env.EVAL_JUDGE_MODEL || DEFAULT_CHAT_MODEL_ID;
+// Pinned rather than following the chat default, so judge scores stay
+// comparable with earlier runs when that default changes.
+const JUDGE_MODEL = process.env.EVAL_JUDGE_MODEL || 'openrouter/free';
 
 /** Extract the first 0–1 float from a judge reply (JSON `{"score":..}` or bare number). */
 function parseScore(raw: string): number | null {
