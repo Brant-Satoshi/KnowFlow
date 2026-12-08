@@ -14,6 +14,8 @@ import {
   type ConnectionState,
 } from "@/lib/llm/reconnect-policy"
 import { RUN_ID_HEADER } from "@/lib/llm/ui-stream-response"
+import { citedIndices } from "@/lib/chat/citations"
+import { componentCitationIndices } from "@/lib/chat/answer-components"
 import type { RefusalReason, RetrievalFilter, RetrievedChunk, StoredMessage } from "@/lib/types"
 
 interface UseChatStreamParams {
@@ -141,25 +143,16 @@ function isNearBottom(element: HTMLElement) {
   return element.scrollHeight - element.scrollTop - element.clientHeight < 100
 }
 
-function stripCode(text: string): string {
-  return text
-    .replace(/```[\s\S]*?```/g, "")
-    .replace(/`[^`\n]+`/g, "")
-}
-
-// Keep this regex in sync with CITATION_PATTERN in components/chat/inline-citation.tsx.
-function parseUsedIndices(text: string): Set<number> {
-  const prose = stripCode(text)
-  const indices = new Set<number>()
-  for (const m of prose.matchAll(/(?<!\w)\[(\d+)\]/g)) {
-    indices.add(parseInt(m[1], 10))
-  }
-  return indices
-}
-
-/** Rebuild stored rows into the same shape the stream produces: text + `data-citations`. */
+/**
+ * Rebuild stored rows into the shape the stream produces. An answer stored with
+ * its UI parts (ADR-017) comes back exactly as streamed, components included;
+ * an older row is rebuilt as text + `data-citations`.
+ */
 function hydrateFromStored(stored: StoredMessage[]): ChatUIMessage[] {
   return stored.map((m) => {
+    if (m.uiParts && m.uiParts.length > 0) {
+      return { id: m.id, role: m.role, parts: m.uiParts as ChatUIMessage["parts"] }
+    }
     const parts: ChatUIMessage["parts"] = [{ type: "text", text: m.content }]
     if (m.role === "assistant" && m.retrievedChunks && m.retrievedChunks.length > 0) {
       parts.push({ type: "data-citations", data: m.retrievedChunks })
@@ -500,7 +493,10 @@ export function useChatStream({
       let derived = sourcesCacheRef.current.get(message)
       if (!derived) {
         const chunks = getRetrievedChunks(message)
-        const used = parseUsedIndices(getMessageText(message))
+        // Sources the reader can see used: the prose's [n] plus the citations
+        // shown inside Answer Components (ADR-017).
+        const used = citedIndices(getMessageText(message))
+        for (const n of componentCitationIndices(message)) used.add(n)
         const cited = chunks.filter((c) => used.has(c.index))
         derived = { retrievedChunks: chunks, citations: cited.length > 0 ? cited : NO_CHUNKS }
         sourcesCacheRef.current.set(message, derived)

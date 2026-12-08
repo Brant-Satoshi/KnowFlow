@@ -25,6 +25,8 @@ const DEFAULT_KIMI_BASE_URL = 'https://api.moonshot.cn/v1';
 
 export interface ChatProviderConfig {
   url: string;
+  /** API root (OpenRouter or Moonshot), for the AI SDK provider (which appends the path itself). */
+  baseUrl: string;
   apiKey: string;
   model: string;
   reasoningEffort?: 'low';
@@ -38,6 +40,7 @@ export function resolveChatProvider(modelId?: string): ChatProviderConfig {
     const baseUrl = (readEnv('KIMI_BASE_URL') ?? DEFAULT_KIMI_BASE_URL).replace(/\/+$/, '');
     return {
       url: new URL('chat/completions', baseUrl + '/').toString(),
+      baseUrl,
       apiKey,
       model: modelId,
       reasoningEffort: 'low',
@@ -46,6 +49,7 @@ export function resolveChatProvider(modelId?: string): ChatProviderConfig {
 
   return {
     url: new URL('chat/completions', `${getOpenRouterBaseUrl()}/`).toString(),
+    baseUrl: getOpenRouterBaseUrl(),
     apiKey: getOpenRouterApiKey(),
     model: modelId ?? readEnv('OPENROUTER_CHAT_MODEL') ?? DEFAULT_CHAT_MODEL_ID,
   };

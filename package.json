@@ -17,6 +17,7 @@
     "seed:demo": "tsx scripts/seed-demo.ts",
     "eval:hybrid-ab": "tsx scripts/eval-hybrid-ab.ts",
     "eval:refusal": "tsx scripts/eval-refusal.ts",
+    "eval:display-tools": "tsx scripts/eval-display-tools.ts",
     "db:generate": "drizzle-kit generate",
     "db:studio": "drizzle-kit studio",
     "reembed": "tsx scripts/reembed.ts"
@@ -24,6 +25,7 @@
   "dependencies": {
     "@ai-sdk/react": "^3.0.79",
     "@hookform/resolvers": "^3.9.1",
+    "@openrouter/ai-sdk-provider": "2.10.0",
     "@radix-ui/react-accordion": "1.2.2",
     "@radix-ui/react-alert-dialog": "1.1.4",
     "@radix-ui/react-aspect-ratio": "1.1.1",

@@ -17,6 +17,8 @@ import {
 } from '@/lib/llm/chat';
 import { classifyChatError } from '@/lib/llm/errors';
 import { emitRefusal } from '@/lib/llm/refusal';
+import { buildStoredAnswer } from '@/lib/chat/stored-answer';
+import { createDisplayTools } from '@/lib/llm/tools/show-comparison';
 import { resolveChatProvider, resolveRerankProvider } from '@/lib/models';
 import { assessRetrieval } from '@/lib/rag/refusal-gate';
 import { recallChunks, RETRIEVAL, selectFinalChunks } from '@/lib/rag/retrieve';
@@ -32,7 +34,8 @@ import { isNotFoundOrForbiddenError, requireConversationAccess } from '@/lib/aut
 
 const MAX_HISTORY_MESSAGES = 8;
 
-// The single text part of an assistant turn.
+// The text part id of a canned refusal. LLM answers get their part ids from the
+// AI SDK (ADR-017).
 const TEXT_PART_ID = 'text-1';
 
 // How long the stream waits after the answer finishes for the async title task
@@ -53,8 +56,9 @@ function settleOrTimeout(p: Promise<unknown>, ms: number): Promise<void> {
 
 /**
  * Translate the pipeline's `send(event, data)` calls into UI Message Stream
- * chunks (ADR-014). `streamLlmAnswer` and `emitRefusal` keep their `send`
- * contract; this is the only place that knows the wire format.
+ * chunks (ADR-014). `emitRefusal` and the pipeline's `done` / `error` keep the
+ * `send` contract; this and the AI SDK's own `toUIMessageStream` (the answer's
+ * parts, ADR-017) are the only places that know the wire format.
  */
 function createUiMessageSend(write: (chunk: UIMessageChunk) => void, messageId: string) {
   let textStarted = false;
@@ -397,17 +401,26 @@ export async function POST(request: NextRequest) {
       send('progress', { requestId, stage: 'generating' });
 
       const prompt = buildPrompt(message, finalChunks);
-      await streamLlmAnswer(send, prompt, run.signal, requestId, {
+      // The SDK writes the answer's own parts straight to the run; `send`
+      // carries the pipeline's `done` / `error`.
+      await streamLlmAnswer({ send, write }, prompt, run.signal, requestId, {
         history,
         modelId,
-        onComplete: async (fullText: string) => {
-          if (fullText.length > 0) {
+        // Citations in an Answer Component are checked against this turn's
+        // sources, the same numbering as the prose's [n].
+        tools: createDisplayTools(retrievedChunks.length),
+        // Stored when there is something to show: prose, or a finished
+        // component. `content` carries both as text for every other reader.
+        onComplete: async (_fullText, chunks) => {
+          const answer = buildStoredAnswer(chunks, retrievedChunks);
+          if (answer) {
             await appendMessage(
               conversationId,
               'assistant',
-              fullText,
-              retrievedChunks,
+              answer.content,
+              answer.retrievedChunks,
               requestId,
+              answer.uiParts,
             );
           }
           await touchConversation(conversationId);

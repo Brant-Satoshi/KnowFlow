@@ -13,12 +13,19 @@ import { recallChunks, RETRIEVAL, selectFinalChunks, type RecallMode } from '@/l
 import { assessRetrieval, maxRerankScore } from '@/lib/rag/refusal-gate';
 import { resolveRerankProvider } from '@/lib/models';
 import { refusalTextFor } from '@/lib/llm/refusal';
-import { buildPrompt, generateAnswer } from '@/lib/llm/chat';
+import { buildPrompt } from '@/lib/llm/chat';
+import { createDisplayTools } from '@/lib/llm/tools/show-comparison';
 import { isOutOfScope } from './dataset';
 import { gradeRecalled } from './relevance';
 import { aggregateMetrics } from './metrics';
 import { hashDataset } from './hash';
 import { judgeFaithfulness, judgeAnswerRelevance } from './judge';
+import {
+  generateEvalAnswer,
+  legacyCitationHit,
+  scoreCitations,
+  type GeneratedAnswer,
+} from './answer-citations';
 
 const TOP_K_VALUES = [1, 3, 5];
 const CASE_CONCURRENCY = 3;
@@ -48,6 +55,12 @@ export interface RunCuratedEvalOpts {
    * pair is the before/after for a refusal change, run on one dataset.
    */
   refusalGate?: boolean;
+  /**
+   * Whether answers are generated with the Display Tools, as chat does for a
+   * tool-capable model (default: on). Off is the control arm of ADR-017's
+   * before/after: the same request, minus tools.
+   */
+  displayTools?: boolean;
 }
 
 interface JudgeScores {
@@ -99,7 +112,7 @@ interface CaseRunRecord {
 
 interface CaseBranchOutcome {
   finalChunks: Chunk[];
-  answer: string;
+  answer: GeneratedAnswer;
   latencyMs: number;
   pipelineError: boolean;
   refusalReason: RefusalReason | null;
@@ -142,8 +155,10 @@ async function runCase(c: EvalCase, opts: RunCuratedEvalOpts): Promise<PerCaseRe
   let scores: JudgeScores = EMPTY_SCORES;
   if (opts.judge && !selected.pipelineError && !outOfScope && !selected.refusalReason) {
     const [faithfulness, answerRelevance] = await Promise.all([
-      judgeFaithfulness(selected.answer, selected.finalChunks, opts.signal),
-      judgeAnswerRelevance(c.question, selected.answer, opts.signal),
+      // The whole visible answer: prose plus each component's serialization,
+      // so facts a table adds are judged too (ADR-017).
+      judgeFaithfulness(selected.answer.visible, selected.finalChunks, opts.signal),
+      judgeAnswerRelevance(c.question, selected.answer.visible, opts.signal),
     ]);
     scores = { faithfulness, answerRelevance };
   }
@@ -170,7 +185,7 @@ async function runBranch(
   const signal = opts.signal;
   const start = Date.now();
   let finalChunks: Chunk[] = [];
-  let answer = '';
+  let answer: GeneratedAnswer = { prose: '', components: [], visible: '' };
   let pipelineError = recallError;
   let refusalReason: RefusalReason | null = null;
 
@@ -194,9 +209,15 @@ async function runBranch(
               rerankModel: resolveRerankProvider().model,
             });
 
-      answer = refusalReason
-        ? refusalTextFor(c.question)
-        : await generateAnswer(buildPrompt(c.question, finalChunks), { signal });
+      if (refusalReason) {
+        const text = refusalTextFor(c.question);
+        answer = { prose: text, components: [], visible: text };
+      } else {
+        answer = await generateEvalAnswer(buildPrompt(c.question, finalChunks), {
+          signal,
+          tools: opts.displayTools === false ? undefined : createDisplayTools(finalChunks.length),
+        });
+      }
     } catch (e) {
       pipelineError = true;
       console.error('[eval/runner] branch error:', e);
@@ -227,14 +248,10 @@ function buildCaseResult(
   const hasRelevant = grades.some(g => g >= 2);
   const retrievalHit = outOfScope ? !hasRelevant : hasRelevant;
 
-  // Citation hit: regex + keyword overlap (will be replaced by LLM judge in PR 2).
-  const hasCitation = /\[\d+\]/.test(branch.answer);
-  const lowered = branch.answer.toLowerCase();
-  const hasKeyword =
-    c.expectedKeywords.length === 0
-      ? true
-      : c.expectedKeywords.some(kw => lowered.includes(kw.toLowerCase()));
-  const citationHit = outOfScope ? !hasCitation : hasCitation && hasKeyword;
+  // Legacy citation hit (regex + keyword overlap), on the prose only so it
+  // scores what it always scored. The primary score is groundedCitationHit.
+  const citationHit = legacyCitationHit(branch.answer.prose, c.expectedKeywords, outOfScope);
+  const cited = branch.pipelineError ? null : scoreCitations(branch.answer, grades, outOfScope);
 
   // Per-case Hit@K, same definition as the aggregate in lib/eval/metrics.ts:
   // "a relevant chunk in the top K", never inverted for out-of-scope cases, so
@@ -271,7 +288,10 @@ function buildCaseResult(
     latencyMs: branch.latencyMs,
     retrievedChunks,
     topKHits,
-    answer: branch.answer,
+    answer: branch.answer.visible,
+    groundedCitationHit: cited?.groundedCitationHit ?? false,
+    proseCitationHit: cited?.proseCitationHit ?? false,
+    componentCitationHit: cited?.componentCitationHit ?? null,
     expectedAnswer: c.expectedAnswer,
     gradedHits: grades,
     faithfulness: scores.faithfulness,
@@ -317,6 +337,18 @@ function aggregate(
     citationHitRate: total > 0
       ? caseResults.filter(c => c.citationHit).length / total
       : 0,
+    groundedCitationHitRate: total > 0
+      ? caseResults.filter(c => c.groundedCitationHit).length / total
+      : 0,
+    proseCitationHitRate: total > 0
+      ? caseResults.filter(c => c.proseCitationHit).length / total
+      : 0,
+    // Over the cases that showed a component; null when none did.
+    componentCitationHitRate: rateOf(
+      caseResults.filter(c => c.componentCitationHit != null),
+      c => c.componentCitationHit === true,
+    ),
+    componentRate: rateOf(caseResults, c => c.componentCitationHit != null),
     avgLatencyMs: total > 0
       ? Math.round(caseResults.reduce((s, c) => s + c.latencyMs, 0) / total)
       : 0,
@@ -332,6 +364,11 @@ function aggregate(
     mode: 'curated',
     datasetHash,
   };
+}
+
+function rateOf(cases: EvalCaseResult[], predicate: (c: EvalCaseResult) => boolean): number | null {
+  if (cases.length === 0) return null;
+  return cases.filter(predicate).length / cases.length;
 }
 
 /** Share of `records` matching `predicate`; null over an empty set. */

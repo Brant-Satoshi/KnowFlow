@@ -118,6 +118,8 @@ export const messages = pgTable(
     role: text('role').notNull(),
     content: text('content').notNull(),
     retrievedChunks: jsonb('retrieved_chunks').$type<unknown[] | null>(),
+    // ADR-017: the answer's UI parts in streamed order; NULL for older rows.
+    uiParts: jsonb('ui_parts').$type<unknown[] | null>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

@@ -32,8 +32,25 @@ export interface StoredMessage {
   role: 'user' | 'assistant';
   content: string;
   retrievedChunks: RetrievedChunk[] | null;
+  /** The answer's UI parts in streamed order (ADR-017); null for older rows. */
+  uiParts: StoredUiPart[] | null;
   createdAt: ISODateString;
 }
+
+/**
+ * One stored UI part of an answer (`messages.ui_parts`, ADR-017). `content` and
+ * `retrieved_chunks` are derived from these — see lib/chat/stored-answer.ts.
+ */
+export type StoredUiPart =
+  | { type: 'data-citations'; data: RetrievedChunk[] }
+  | { type: 'text'; text: string }
+  | {
+      type: 'tool-show_comparison';
+      toolCallId: string;
+      state: 'output-available';
+      input: unknown;
+      output: Comparison;
+    };
 
 export interface ConversationWithMessages extends ConversationSummary {
   messages: StoredMessage[];
@@ -184,6 +201,24 @@ export interface RetrievedChunk {
   scoreType?: RetrievedChunkScoreType;
 }
 
+/**
+ * The Answer Component of the `show_comparison` Display Tool (ADR-017): what
+ * the model asked to show, and — after `execute` validated it — what renders.
+ * `citations` are this turn's source numbers, the same `[n]` the prose uses.
+ */
+export interface ComparisonRow {
+  aspect: string;
+  /** One value per subject, in `subjects` order. */
+  values: string[];
+  citations: number[];
+}
+
+export interface Comparison {
+  title: string;
+  subjects: string[];
+  rows: ComparisonRow[];
+}
+
 export interface Citation {
   fileId: string;
   chunkId: string;
@@ -329,10 +364,22 @@ export interface EvalCaseResult {
   passed: boolean;
   failureReasons: string[];
   retrievalHit: boolean;
+  /** Legacy citation score: [n] + keyword overlap on the prose. Not comparable with groundedCitationHit. */
   citationHit: boolean;
+  /**
+   * ADR-017 primary citation score: some source the answer shows — prose [n] ∪
+   * component citations, deduplicated — is relevant (grade ≥ 2). Out of scope:
+   * it showed none. Absent on runs from before the field existed.
+   */
+  groundedCitationHit?: boolean;
+  /** The same score over the prose's citations only. */
+  proseCitationHit?: boolean;
+  /** The same score over the components' citations only; null when the answer has no component. */
+  componentCitationHit?: boolean | null;
   latencyMs: number;
   retrievedChunks: EvalChunkHit[];
   topKHits: EvalTopKHit[];
+  /** The visible answer: prose plus each component's text serialization. */
   answer: string;
   /** Reference answer from the dataset. Curated mode only. */
   expectedAnswer?: string;
@@ -357,6 +404,13 @@ export interface EvalRunResult {
   passedCases: number;
   retrievalHitRate: number;
   citationHitRate: number;
+  /** Share of cases with groundedCitationHit (ADR-017 primary citation score). Not persisted. */
+  groundedCitationHitRate?: number;
+  proseCitationHitRate?: number;
+  /** Over cases that showed a component; null when none did. */
+  componentCitationHitRate?: number | null;
+  /** Share of cases whose answer showed a component; null over an empty run. */
+  componentRate?: number | null;
   avgLatencyMs: number;
   cases: EvalCaseResult[];
   // Curated-mode fields:

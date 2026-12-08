@@ -5,19 +5,34 @@ import { mock, test, type Mock } from 'node:test';
 // so no test ever reaches the network.
 process.env.OPENROUTER_API_KEY = 'test-key';
 
+import type { UIMessageChunk } from 'ai';
 import { KIMI_CHAT_MODEL_ID } from './catalog';
 import { generateConversationTitle, streamLlmAnswer } from './chat';
 import { classifyChatError } from './errors';
+import { createDisplayTools } from './tools/show-comparison';
 
 type Sent = { event: string; data: Record<string, unknown> };
 
+/** The sink streamLlmAnswer writes to: SDK UI chunks plus the pipeline's own events. */
 function collector() {
   const sent: Sent[] = [];
+  const chunks: UIMessageChunk[] = [];
   return {
     sent,
-    send: (event: string, data: unknown) => {
-      sent.push({ event, data: data as Record<string, unknown> });
+    chunks,
+    sink: {
+      send: (event: string, data: unknown) => {
+        sent.push({ event, data: data as Record<string, unknown> });
+      },
+      write: (chunk: UIMessageChunk) => {
+        chunks.push(chunk);
+      },
     },
+    /** The answer text as the client would assemble it from text-delta chunks. */
+    text: () =>
+      chunks
+        .filter((c): c is Extract<UIMessageChunk, { type: 'text-delta' }> => c.type === 'text-delta')
+        .map((c) => c.delta),
   };
 }
 
@@ -72,7 +87,7 @@ test('a stream that responds and then never produces output times out', async ()
 
   await assert.rejects(
     () =>
-      streamLlmAnswer(c.send as never, 'prompt', new AbortController().signal, 'req-1', {
+      streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-1', {
         timeouts: { connectMs: 5_000, streamIdleMs: 60 },
         onComplete: (text) => {
           persisted.push(text);
@@ -109,7 +124,7 @@ test('upstream heartbeat comments do NOT reset the idle watchdog', async () => {
 
   await assert.rejects(
     () =>
-      streamLlmAnswer(c.send as never, 'prompt', new AbortController().signal, 'req-2', {
+      streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-2', {
         timeouts: { connectMs: 5_000, streamIdleMs: 80 },
       }),
     (err: unknown) => {
@@ -118,7 +133,7 @@ test('upstream heartbeat comments do NOT reset the idle watchdog', async () => {
     },
   );
 
-  assert.equal(c.sent.some((s) => s.event === 'token'), false);
+  assert.deepEqual(c.text(), []);
 });
 
 test('a stall mid-answer keeps the partial text and reports a timeout', async () => {
@@ -133,7 +148,7 @@ test('a stall mid-answer keeps the partial text and reports a timeout', async ()
 
   await assert.rejects(
     () =>
-      streamLlmAnswer(c.send as never, 'prompt', new AbortController().signal, 'req-3', {
+      streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-3', {
         timeouts: { connectMs: 5_000, streamIdleMs: 60 },
         onComplete: (text) => {
           persisted.push(text);
@@ -145,10 +160,7 @@ test('a stall mid-answer keeps the partial text and reports a timeout', async ()
     },
   );
 
-  assert.deepEqual(
-    c.sent.filter((s) => s.event === 'token').map((s) => s.data.delta),
-    ['The lead ', 'researcher is'],
-  );
+  assert.deepEqual(c.text(), ['The lead ', 'researcher is']);
   assert.deepEqual(persisted, ['The lead researcher is']);
 });
 
@@ -170,25 +182,30 @@ test('output keeps the watchdog alive across a slow stream', async () => {
 
   const c = collector();
 
-  await streamLlmAnswer(c.send as never, 'prompt', new AbortController().signal, 'req-4', {
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-4', {
     timeouts: { connectMs: 5_000, streamIdleMs: 100 },
   });
 
-  assert.equal(
-    c.sent
-      .filter((s) => s.event === 'token')
-      .map((s) => s.data.delta)
-      .join(''),
-    'slow but alive',
-  );
+  assert.equal(c.text().join(''), 'slow but alive');
   assert.equal(c.sent.at(-1)?.event, 'done');
+  // The route owns start/finish and error reporting; the SDK only supplies the
+  // answer's parts, opened and closed.
+  const types = c.chunks.map((ch) => ch.type);
+  assert.equal(types.includes('start'), false);
+  assert.equal(types.includes('finish'), false);
+  assert.equal(types.includes('error'), false);
+  // Same parts on the wire as before the SDK: no step bookkeeping.
+  assert.equal(types.includes('start-step'), false);
+  assert.equal(types.includes('finish-step'), false);
+  assert.ok(types.indexOf('text-start') < types.indexOf('text-delta'));
+  assert.ok(types.indexOf('text-delta') < types.lastIndexOf('text-end'));
 });
 
 test('a rate-limited upstream is reported as rate_limited, not a raw 429', async () => {
-  fakeFetch(() => {}, { status: 429, body: { error: { message: 'rate limit exceeded' } } });
+  const fetchMock = fakeFetch(() => {}, { status: 429, body: { error: { message: 'rate limit exceeded' } } });
 
   const c = collector();
-  await streamLlmAnswer(c.send as never, 'prompt', new AbortController().signal, 'req-5');
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-5');
 
   const error = c.sent.find((s) => s.event === 'error');
   assert.ok(error);
@@ -198,15 +215,238 @@ test('a rate-limited upstream is reported as rate_limited, not a raw 429', async
   // the client turns into a sentence.
   assert.equal(error.data.message, 'rate limit exceeded');
   assert.equal(c.sent.some((s) => s.event === 'done'), false);
+  // No silent retries: one request, one answer, the same as before the SDK.
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(c.chunks.some((ch) => ch.type === 'error'), false);
 });
 
 test('an upstream outage is reported as llm_unavailable', async () => {
   fakeFetch(() => {}, { status: 503, body: { error: { message: 'no instances available' } } });
 
   const c = collector();
-  await streamLlmAnswer(c.send as never, 'prompt', new AbortController().signal, 'req-6');
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-6');
 
   assert.equal(c.sent.find((s) => s.event === 'error')?.data.code, 'llm_unavailable');
+});
+
+test('stopping mid-answer saves the partial text and is not a timeout', async () => {
+  const stop = new AbortController();
+  fakeFetch((controller) => {
+    controller.enqueue(sseData('Half an '));
+    controller.enqueue(sseData('answer'));
+    setTimeout(() => stop.abort(new DOMException('stopped', 'AbortError')), 20);
+  });
+
+  const c = collector();
+  const persisted: string[] = [];
+
+  await assert.rejects(
+    () =>
+      streamLlmAnswer(c.sink, 'prompt', stop.signal, 'req-7', {
+        timeouts: { connectMs: 5_000, streamIdleMs: 5_000 },
+        onComplete: (text) => {
+          persisted.push(text);
+        },
+      }),
+    (err: unknown) => {
+      assert.notEqual(classifyChatError(err), 'timeout');
+      return true;
+    },
+  );
+
+  assert.deepEqual(persisted, ['Half an answer']);
+  assert.equal(c.sent.some((s) => s.event === 'done'), false);
+  assert.equal(c.chunks.some((ch) => ch.type === 'abort' || ch.type === 'error'), false);
+  // The partial answer's text part is still closed, so the client (and a
+  // replay after reconnect) doesn't leave it stuck in 'streaming'.
+  const types = c.chunks.map((ch) => ch.type);
+  assert.ok(types.lastIndexOf('text-delta') < types.lastIndexOf('text-end'));
+});
+
+test('an error payload inside a 200 stream fails the turn but keeps the partial text', async () => {
+  // OpenRouter can report a provider failure mid-stream as a data payload.
+  // The hand-written parser used to skip it and finish normally; now it ends
+  // the turn as an error, after saving what was already streamed.
+  fakeFetch((controller) => {
+    controller.enqueue(sseData('Partial '));
+    controller.enqueue(
+      encoder.encode(`data: ${JSON.stringify({ error: { message: 'Provider returned error', code: 502 } })}\n\n`),
+    );
+    controller.close();
+  });
+
+  const c = collector();
+  const persisted: string[] = [];
+
+  await assert.rejects(
+    () =>
+      streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-8', {
+        onComplete: (text) => {
+          persisted.push(text);
+        },
+      }),
+    (err: unknown) => {
+      assert.equal(classifyChatError(err), 'llm_error');
+      return true;
+    },
+  );
+
+  assert.deepEqual(persisted, ['Partial ']);
+  assert.equal(c.sent.some((s) => s.event === 'done'), false);
+  const types = c.chunks.map((ch) => ch.type);
+  assert.ok(types.lastIndexOf('text-delta') < types.lastIndexOf('text-end'));
+});
+
+function sseRaw(payload: unknown): Uint8Array {
+  return encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+/** Prose, then one show_comparison call streamed in two argument fragments. */
+function proseThenComparison(controller: ReadableStreamDefaultController<Uint8Array>) {
+  const args = JSON.stringify({
+    title: 'Zeus vs Poseidon',
+    subjects: ['Zeus', 'Poseidon'],
+    rows: [{ aspect: 'Domain', values: ['Sky', 'Sea'], citations: [1, 9] }],
+  });
+  controller.enqueue(sseData('They rule different realms [1].'));
+  controller.enqueue(
+    sseRaw({
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              { index: 0, id: 'call_1', type: 'function', function: { name: 'show_comparison', arguments: '' } },
+            ],
+          },
+        },
+      ],
+    }),
+  );
+  for (const piece of [args.slice(0, 20), args.slice(20)]) {
+    controller.enqueue(
+      sseRaw({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: piece } }] } }] }),
+    );
+  }
+  controller.enqueue(sseRaw({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] }));
+  controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+  controller.close();
+}
+
+function requestBody(fetchMock: Mock<typeof fetch>): Record<string, unknown> {
+  const init = fetchMock.mock.calls[0].arguments[1] as RequestInit;
+  return JSON.parse(String(init.body));
+}
+
+test('a tool-capable model streams prose, then a validated comparison component', async () => {
+  const fetchMock = fakeFetch(proseThenComparison);
+  const c = collector();
+  const persisted: string[] = [];
+  let persistedChunks: UIMessageChunk[] = [];
+
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-9', {
+    modelId: 'anthropic/claude-haiku-4-5',
+    tools: createDisplayTools(2),
+    onComplete: (text, chunks) => {
+      persisted.push(text);
+      persistedChunks = chunks;
+    },
+  });
+
+  const body = requestBody(fetchMock);
+  assert.ok(Array.isArray(body.tools) && body.tools.length === 1);
+  // The prompt tells the model when to use it, ahead of the question.
+  const [first] = body.messages as { role: string; content: unknown }[];
+  assert.equal(first.role, 'system');
+  assert.match(JSON.stringify(first.content), /show_comparison/);
+
+  const types = c.chunks.map((ch) => ch.type);
+  const textEnd = types.lastIndexOf('text-delta');
+  assert.ok(textEnd >= 0 && textEnd < types.indexOf('tool-input-start'));
+  assert.ok(types.indexOf('tool-input-start') < types.indexOf('tool-input-available'));
+  assert.ok(types.indexOf('tool-input-available') < types.indexOf('tool-output-available'));
+
+  // The component renders from the validated output: [9] pointed past the two
+  // sources this turn retrieved, so it is gone; [1] stays.
+  const output = c.chunks.find((ch) => ch.type === 'tool-output-available') as { output: unknown };
+  assert.deepEqual(output.output, {
+    title: 'Zeus vs Poseidon',
+    subjects: ['Zeus', 'Poseidon'],
+    rows: [{ aspect: 'Domain', values: ['Sky', 'Sea'], citations: [1] }],
+  });
+
+  // One model call: the tool result is not fed back for a second step.
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(c.sent.at(-1)?.event, 'done');
+  assert.deepEqual(persisted, ['They rule different realms [1].']);
+  // The caller gets exactly what the client got, to store the component too.
+  assert.deepEqual(persistedChunks, c.chunks);
+});
+
+test('a comparison that fails validation fails only the component, not the answer', async () => {
+  // Five subjects is over the schema's limit of four (seen live from DeepSeek).
+  const args = JSON.stringify({
+    title: 'Five gods',
+    subjects: ['Zeus', 'Hera', 'Poseidon', 'Hades', 'Athena'],
+    rows: [{ aspect: 'Domain', values: ['a', 'b', 'c', 'd', 'e'], citations: [1] }],
+  });
+  fakeFetch((controller) => {
+    controller.enqueue(sseData('Several gods [1].'));
+    controller.enqueue(
+      sseRaw({
+        choices: [
+          {
+            delta: {
+              tool_calls: [
+                { index: 0, id: 'call_1', type: 'function', function: { name: 'show_comparison', arguments: args } },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    controller.enqueue(sseRaw({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] }));
+    controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+    controller.close();
+  });
+  const c = collector();
+  const persisted: string[] = [];
+
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-10', {
+    modelId: 'anthropic/claude-haiku-4-5',
+    tools: createDisplayTools(2),
+    onComplete: (text) => {
+      persisted.push(text);
+    },
+  });
+
+  const types = c.chunks.map((ch) => ch.type);
+  assert.ok(types.includes('tool-output-error'));
+  assert.equal(types.includes('tool-output-available'), false);
+  assert.equal(c.sent.at(-1)?.event, 'done');
+  assert.deepEqual(persisted, ['Several gods [1].']);
+});
+
+test('a model without tool support gets no tools in its request', async () => {
+  const fetchMock = fakeFetch((controller) => {
+    controller.enqueue(sseData('Plain answer.'));
+    controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+    controller.close();
+  });
+  const c = collector();
+
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-10', {
+    modelId: 'meta-llama/llama-3.3-70b-instruct:free',
+    tools: createDisplayTools(2),
+  });
+
+  const body = requestBody(fetchMock);
+  assert.equal(body.tools, undefined);
+  // Nor the guidance about them: the prompt is exactly the plain one.
+  assert.deepEqual(
+    (body.messages as { role: string }[]).map((m) => m.role),
+    ['user'],
+  );
+  assert.equal(c.text().join(''), 'Plain answer.');
 });
 
 test('Kimi streams replies and generates titles directly with only the Kimi key', async (t) => {
@@ -234,17 +474,16 @@ test('Kimi streams replies and generates titles directly with only the Kimi key'
   const history = [{ role: 'assistant' as const, content: 'Earlier answer' }];
   const signal = new AbortController().signal;
   const persisted: string[] = [];
-  await streamLlmAnswer(c.send, 'Follow-up', signal, 'req-kimi', {
+  await streamLlmAnswer(c.sink, 'Follow-up', signal, 'req-kimi', {
     history,
     modelId: KIMI_CHAT_MODEL_ID,
     onComplete: (answer) => { persisted.push(answer); },
   });
   const title = await generateConversationTitle('First question', { modelId: KIMI_CHAT_MODEL_ID, signal });
 
-  assert.deepEqual(c.sent, [
-    { event: 'token', data: { delta: 'Kimi answer' } },
-    { event: 'done', data: { requestId: 'req-kimi' } },
-  ]);
+  // Kimi's reasoning_content stays off the wire; only the answer streams.
+  assert.equal(c.text().join(''), 'Kimi answer');
+  assert.deepEqual(c.sent, [{ event: 'done', data: { requestId: 'req-kimi' } }]);
   assert.deepEqual(persisted, ['Kimi answer']);
   assert.equal(title, 'Kimi title');
   assert.equal(request.mock.callCount(), 2);
