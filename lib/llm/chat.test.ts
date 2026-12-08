@@ -382,6 +382,50 @@ test('a tool-capable model streams prose, then a validated comparison component'
   assert.deepEqual(persistedChunks, c.chunks);
 });
 
+test('a comparison that fails validation fails only the component, not the answer', async () => {
+  // Five subjects is over the schema's limit of four (seen live from DeepSeek).
+  const args = JSON.stringify({
+    title: 'Five gods',
+    subjects: ['Zeus', 'Hera', 'Poseidon', 'Hades', 'Athena'],
+    rows: [{ aspect: 'Domain', values: ['a', 'b', 'c', 'd', 'e'], citations: [1] }],
+  });
+  fakeFetch((controller) => {
+    controller.enqueue(sseData('Several gods [1].'));
+    controller.enqueue(
+      sseRaw({
+        choices: [
+          {
+            delta: {
+              tool_calls: [
+                { index: 0, id: 'call_1', type: 'function', function: { name: 'show_comparison', arguments: args } },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    controller.enqueue(sseRaw({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] }));
+    controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+    controller.close();
+  });
+  const c = collector();
+  const persisted: string[] = [];
+
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-10', {
+    modelId: 'anthropic/claude-haiku-4-5',
+    tools: createDisplayTools(2),
+    onComplete: (text) => {
+      persisted.push(text);
+    },
+  });
+
+  const types = c.chunks.map((ch) => ch.type);
+  assert.ok(types.includes('tool-output-error'));
+  assert.equal(types.includes('tool-output-available'), false);
+  assert.equal(c.sent.at(-1)?.event, 'done');
+  assert.deepEqual(persisted, ['Several gods [1].']);
+});
+
 test('a model without tool support gets no tools in its request', async () => {
   const fetchMock = fakeFetch((controller) => {
     controller.enqueue(sseData('Plain answer.'));

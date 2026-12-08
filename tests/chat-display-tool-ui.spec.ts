@@ -38,7 +38,7 @@ const COMPARISON = {
   ],
 }
 
-/** How the tool part ends: validated output, a failed `execute`, or never (the turn ended first). */
+/** How the tool part ends: validated output, input that failed the schema, or never (the turn ended first). */
 type ToolOutcome = "available" | "error" | "unfinished"
 
 function streamBody(requestId: string, outcome: ToolOutcome): string {
@@ -50,12 +50,14 @@ function streamBody(requestId: string, outcome: ToolOutcome): string {
     { type: "text-delta", id: "0", delta: PROSE },
     { type: "text-end", id: "0" },
     { type: "tool-input-start", toolCallId, toolName: "show_comparison" },
-    { type: "tool-input-available", toolCallId, toolName: "show_comparison", input: COMPARISON },
-    ...(outcome === "available"
-      ? [{ type: "tool-output-available", toolCallId, output: COMPARISON }]
-      : outcome === "error"
-        ? [{ type: "tool-output-error", toolCallId, errorText: "Invalid input" }]
-        : []),
+    // What the SDK writes when the model's input fails the schema (e.g. five subjects).
+    ...(outcome === "error"
+      ? [
+          { type: "tool-input-error", toolCallId, toolName: "show_comparison", input: COMPARISON, errorText: "" },
+          { type: "tool-output-error", toolCallId, errorText: "" },
+        ]
+      : [{ type: "tool-input-available", toolCallId, toolName: "show_comparison", input: COMPARISON }]),
+    ...(outcome === "available" ? [{ type: "tool-output-available", toolCallId, output: COMPARISON }] : []),
     { type: "finish", finishReason: "stop" },
   ]
   return chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n"
