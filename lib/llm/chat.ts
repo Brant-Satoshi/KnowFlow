@@ -191,6 +191,11 @@ export async function streamLlmAnswer(
     // partial answer doesn't stay "streaming" on the client or in a replay.
     const openTextParts = new Set<string>();
     let failure: unknown;
+    // The SDK maps every error to text through onError: the turn's own (an
+    // `error` chunk) and a tool's (`tool-input-error` / `tool-output-error`).
+    // A tool error already shows as a failed component, so only the former
+    // fails the turn.
+    let lastError: unknown;
     let streamedOk = false;
 
     try {
@@ -199,11 +204,12 @@ export async function streamLlmAnswer(
         sendFinish: false,
         sendReasoning: false,
         onError: (err) => {
-          failure = err;
+          lastError = err;
           return '';
         },
       });
       for await (const chunk of parts) {
+        if (chunk.type === 'error') failure = lastError;
         // Errors and aborts are the route's to report, as a ChatErrorCode. Step
         // bookkeeping stays off the wire: a single-step answer has no use for it.
         if (
