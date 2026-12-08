@@ -1,7 +1,7 @@
 import { Chunk } from "../types";
 import { resolveEmbeddingProvider, type EmbeddingProviderConfig } from "../models";
 import { EmbeddingError } from "../llm/errors";
-import { extractUpstreamMessage, openRouterFetch, readJsonSafe } from "../llm/openrouter";
+import { extractUpstreamMessage, postJson, readJsonSafe } from "../llm/http";
 import { LLM_TIMEOUTS, withDeadline } from "../llm/timeouts";
 
 export { EmbeddingError };
@@ -70,7 +70,7 @@ async function createEmbeddings(
   );
 
   try {
-    const res = await openRouterFetch(cfg, buildRequestBody(input, cfg), deadline.signal);
+    const res = await postJson(cfg, buildRequestBody(input, cfg), deadline.signal);
     const payload = await readJsonSafe(res);
 
     if (!res.ok) {

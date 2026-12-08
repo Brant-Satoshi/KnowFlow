@@ -1,11 +1,13 @@
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
-import { APICallError, streamText, type UIMessageChunk } from 'ai';
+import { APICallError, stepCountIs, streamText, type ToolSet, type UIMessageChunk } from 'ai';
 import { Chunk } from "../types";
 import { isConversationSummaryQuery, isSummaryQuery } from '../validation';
 import { resolveChatProvider } from '../models';
+import { chatModelSupportsTools, KIMI_CHAT_MODEL_ID } from './catalog';
 import { classifyUpstreamStatus } from './errors';
-import { extractUpstreamMessage, openRouterFetch, readJsonSafe } from './openrouter';
+import { extractUpstreamMessage, postJson, readJsonSafe } from './http';
 import { isModelOutput, LLM_TIMEOUTS, withDeadline } from './timeouts';
+import { DISPLAY_TOOL_GUIDANCE } from './tools/show-comparison';
 import {
   buildConversationSummaryPrompt,
   buildQaPrompt,
@@ -64,10 +66,17 @@ export function buildPrompt(question: string, chunks: Chunk[]) {
 
 export interface StreamLlmAnswerOptions {
   history?: ChatHistoryMessage[];
-  onComplete?: (fullText: string) => Promise<void> | void;
+  /**
+   * Runs once the answer ends (finished, stalled or stopped) if the model
+   * responded. `chunks` are the answer's parts exactly as written to the sink,
+   * for storing components alongside the prose (ADR-017).
+   */
+  onComplete?: (fullText: string, chunks: UIMessageChunk[]) => Promise<void> | void;
   modelId?: string;
   /** Overrides for LLM_TIMEOUTS. Tests use it to compress the deadlines. */
   timeouts?: { connectMs?: number; streamIdleMs?: number };
+  /** Display Tools for this turn (ADR-017); sent only to models flagged `supportsTools`. */
+  tools?: ToolSet;
 }
 
 /** Where an answer goes: the SDK's UI parts, plus the pipeline's own events. */
@@ -126,6 +135,9 @@ export async function streamLlmAnswer(
   const openrouter = createOpenRouter({
     apiKey: provider.apiKey,
     baseURL: provider.baseUrl,
+    // Moonshot (Kimi) speaks the same chat-completions wire format; its
+    // reasoning knob is a top-level body field the provider doesn't model.
+    extraBody: provider.reasoningEffort ? { reasoning_effort: provider.reasoningEffort } : undefined,
     // Resolved per call (tests mock the global), and the one place that sees
     // the headers land.
     fetch: async (input, init) => {
@@ -144,9 +156,16 @@ export async function streamLlmAnswer(
   });
 
   try {
+    const tools = options?.tools && chatModelSupportsTools(provider.model) ? options.tools : undefined;
     const result = streamText({
       model: openrouter.chat(provider.model),
-      messages: llmMessages,
+      messages: tools
+        ? [{ role: 'system' as const, content: DISPLAY_TOOL_GUIDANCE }, ...llmMessages]
+        : llmMessages,
+      tools,
+      // Display Tools run locally and their result is not fed back: one model
+      // call per answer (ADR-017).
+      stopWhen: stepCountIs(1),
       abortSignal: deadline.signal,
       // One request per answer, as before: a retry would re-bill and re-stream.
       maxRetries: 0,
@@ -162,6 +181,11 @@ export async function streamLlmAnswer(
     });
 
     const accumulated: string[] = [];
+    const written: UIMessageChunk[] = [];
+    const write = (chunk: UIMessageChunk) => {
+      written.push(chunk);
+      sink.write(chunk);
+    };
     // Text parts the SDK opened but hasn't closed yet. A stop or a stall ends
     // the stream without their `text-end`; we close them ourselves so the
     // partial answer doesn't stay "streaming" on the client or in a replay.
@@ -193,7 +217,7 @@ export async function streamLlmAnswer(
         if (chunk.type === 'text-start') openTextParts.add(chunk.id);
         if (chunk.type === 'text-end') openTextParts.delete(chunk.id);
         if (chunk.type === 'text-delta') accumulated.push(chunk.delta);
-        sink.write(chunk);
+        write(chunk);
       }
 
       // A stall (TimeoutError) or an explicit stop ends the stream quietly;
@@ -214,11 +238,11 @@ export async function streamLlmAnswer(
       }
       streamedOk = true;
     } finally {
-      for (const id of openTextParts) sink.write({ type: 'text-end', id });
+      for (const id of openTextParts) write({ type: 'text-end', id });
       if (responded && onComplete) {
         try {
           // Runs on the stall path too, so a half-streamed answer is still saved.
-          await onComplete(accumulated.join(''));
+          await onComplete(accumulated.join(''), written);
         } catch (err) {
           console.error(`[${requestId}] onComplete failed:`, err);
         }
@@ -291,9 +315,14 @@ export async function generateAnswer(
   );
 
   try {
-    const response = await openRouterFetch(
+    const response = await postJson(
       provider,
-      { model: provider.model, stream: false, messages: [{ role: 'user', content: prompt }] },
+      {
+        model: provider.model,
+        stream: false,
+        messages: [{ role: 'user', content: prompt }],
+        reasoning_effort: provider.reasoningEffort,
+      },
       deadline.signal,
     );
 
@@ -315,9 +344,12 @@ const TITLE_MAX_CHARS = 60;
 
 export async function generateConversationTitle(
   userMessage: string,
-  signal?: AbortSignal,
+  options?: GenerateAnswerOptions,
 ): Promise<string | null> {
-  const raw = await generateAnswer(buildTitlePrompt(userMessage), { signal });
+  const raw = await generateAnswer(buildTitlePrompt(userMessage), {
+    signal: options?.signal,
+    modelId: options?.modelId === KIMI_CHAT_MODEL_ID ? options.modelId : undefined,
+  });
   const cleaned = raw
     .trim()
     .split('\n')[0]

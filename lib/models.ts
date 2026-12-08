@@ -1,4 +1,4 @@
-import { DEFAULT_CHAT_MODEL_ID } from './llm/catalog';
+import { DEFAULT_CHAT_MODEL_ID, KIMI_CHAT_MODEL_ID } from './llm/catalog';
 
 function readEnv(name: string): string | undefined {
   const value = process.env[name]?.trim();
@@ -21,15 +21,32 @@ function getOpenRouterBaseUrl(): string {
 
 // ---------- Chat ----------
 
+const DEFAULT_KIMI_BASE_URL = 'https://api.moonshot.cn/v1';
+
 export interface ChatProviderConfig {
   url: string;
-  /** OpenRouter API root, for the AI SDK provider (which appends the path itself). */
+  /** API root (OpenRouter or Moonshot), for the AI SDK provider (which appends the path itself). */
   baseUrl: string;
   apiKey: string;
   model: string;
+  reasoningEffort?: 'low';
 }
 
 export function resolveChatProvider(modelId?: string): ChatProviderConfig {
+  if (modelId === KIMI_CHAT_MODEL_ID) {
+    const apiKey = readEnv('KIMI_API_KEY');
+    if (!apiKey) throw new Error('Missing KIMI_API_KEY');
+
+    const baseUrl = (readEnv('KIMI_BASE_URL') ?? DEFAULT_KIMI_BASE_URL).replace(/\/+$/, '');
+    return {
+      url: new URL('chat/completions', baseUrl + '/').toString(),
+      baseUrl,
+      apiKey,
+      model: modelId,
+      reasoningEffort: 'low',
+    };
+  }
+
   return {
     url: new URL('chat/completions', `${getOpenRouterBaseUrl()}/`).toString(),
     baseUrl: getOpenRouterBaseUrl(),

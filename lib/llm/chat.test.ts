@@ -6,8 +6,10 @@ import { mock, test, type Mock } from 'node:test';
 process.env.OPENROUTER_API_KEY = 'test-key';
 
 import type { UIMessageChunk } from 'ai';
-import { streamLlmAnswer } from './chat';
+import { KIMI_CHAT_MODEL_ID } from './catalog';
+import { generateConversationTitle, streamLlmAnswer } from './chat';
 import { classifyChatError } from './errors';
+import { createDisplayTools } from './tools/show-comparison';
 
 type Sent = { event: string; data: Record<string, unknown> };
 
@@ -293,4 +295,164 @@ test('an error payload inside a 200 stream fails the turn but keeps the partial 
   assert.equal(c.sent.some((s) => s.event === 'done'), false);
   const types = c.chunks.map((ch) => ch.type);
   assert.ok(types.lastIndexOf('text-delta') < types.lastIndexOf('text-end'));
+});
+
+function sseRaw(payload: unknown): Uint8Array {
+  return encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+/** Prose, then one show_comparison call streamed in two argument fragments. */
+function proseThenComparison(controller: ReadableStreamDefaultController<Uint8Array>) {
+  const args = JSON.stringify({
+    title: 'Zeus vs Poseidon',
+    subjects: ['Zeus', 'Poseidon'],
+    rows: [{ aspect: 'Domain', values: ['Sky', 'Sea'], citations: [1, 9] }],
+  });
+  controller.enqueue(sseData('They rule different realms [1].'));
+  controller.enqueue(
+    sseRaw({
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              { index: 0, id: 'call_1', type: 'function', function: { name: 'show_comparison', arguments: '' } },
+            ],
+          },
+        },
+      ],
+    }),
+  );
+  for (const piece of [args.slice(0, 20), args.slice(20)]) {
+    controller.enqueue(
+      sseRaw({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: piece } }] } }] }),
+    );
+  }
+  controller.enqueue(sseRaw({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] }));
+  controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+  controller.close();
+}
+
+function requestBody(fetchMock: Mock<typeof fetch>): Record<string, unknown> {
+  const init = fetchMock.mock.calls[0].arguments[1] as RequestInit;
+  return JSON.parse(String(init.body));
+}
+
+test('a tool-capable model streams prose, then a validated comparison component', async () => {
+  const fetchMock = fakeFetch(proseThenComparison);
+  const c = collector();
+  const persisted: string[] = [];
+  let persistedChunks: UIMessageChunk[] = [];
+
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-9', {
+    modelId: 'anthropic/claude-haiku-4-5',
+    tools: createDisplayTools(2),
+    onComplete: (text, chunks) => {
+      persisted.push(text);
+      persistedChunks = chunks;
+    },
+  });
+
+  const body = requestBody(fetchMock);
+  assert.ok(Array.isArray(body.tools) && body.tools.length === 1);
+  // The prompt tells the model when to use it, ahead of the question.
+  const [first] = body.messages as { role: string; content: unknown }[];
+  assert.equal(first.role, 'system');
+  assert.match(JSON.stringify(first.content), /show_comparison/);
+
+  const types = c.chunks.map((ch) => ch.type);
+  const textEnd = types.lastIndexOf('text-delta');
+  assert.ok(textEnd >= 0 && textEnd < types.indexOf('tool-input-start'));
+  assert.ok(types.indexOf('tool-input-start') < types.indexOf('tool-input-available'));
+  assert.ok(types.indexOf('tool-input-available') < types.indexOf('tool-output-available'));
+
+  // The component renders from the validated output: [9] pointed past the two
+  // sources this turn retrieved, so it is gone; [1] stays.
+  const output = c.chunks.find((ch) => ch.type === 'tool-output-available') as { output: unknown };
+  assert.deepEqual(output.output, {
+    title: 'Zeus vs Poseidon',
+    subjects: ['Zeus', 'Poseidon'],
+    rows: [{ aspect: 'Domain', values: ['Sky', 'Sea'], citations: [1] }],
+  });
+
+  // One model call: the tool result is not fed back for a second step.
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(c.sent.at(-1)?.event, 'done');
+  assert.deepEqual(persisted, ['They rule different realms [1].']);
+  // The caller gets exactly what the client got, to store the component too.
+  assert.deepEqual(persistedChunks, c.chunks);
+});
+
+test('a model without tool support gets no tools in its request', async () => {
+  const fetchMock = fakeFetch((controller) => {
+    controller.enqueue(sseData('Plain answer.'));
+    controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+    controller.close();
+  });
+  const c = collector();
+
+  await streamLlmAnswer(c.sink, 'prompt', new AbortController().signal, 'req-10', {
+    modelId: 'meta-llama/llama-3.3-70b-instruct:free',
+    tools: createDisplayTools(2),
+  });
+
+  const body = requestBody(fetchMock);
+  assert.equal(body.tools, undefined);
+  // Nor the guidance about them: the prompt is exactly the plain one.
+  assert.deepEqual(
+    (body.messages as { role: string }[]).map((m) => m.role),
+    ['user'],
+  );
+  assert.equal(c.text().join(''), 'Plain answer.');
+});
+
+test('Kimi streams replies and generates titles directly with only the Kimi key', async (t) => {
+  const env = process.env;
+  t.after(() => { process.env = env; });
+  process.env = { ...env, KIMI_API_KEY: 'kimi-test-key' };
+  delete process.env.OPENROUTER_API_KEY;
+  delete process.env.KIMI_BASE_URL;
+
+  const endpoint = 'https://api.moonshot.cn/v1/chat/completions';
+  const request = mock.method(globalThis, 'fetch', async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    if (body.stream) {
+      const events = [
+        { choices: [{ delta: { reasoning_content: 'internal reasoning' } }] },
+        { choices: [{ delta: { content: 'Kimi answer' } }] },
+      ];
+      return new Response(events.map((event) => 'data: ' + JSON.stringify(event) + '\n\n').join('')
+        + 'data: [DONE]\n\n');
+    }
+    return Response.json({ choices: [{ message: { content: 'Kimi title' } }] });
+  });
+
+  const c = collector();
+  const history = [{ role: 'assistant' as const, content: 'Earlier answer' }];
+  const signal = new AbortController().signal;
+  const persisted: string[] = [];
+  await streamLlmAnswer(c.sink, 'Follow-up', signal, 'req-kimi', {
+    history,
+    modelId: KIMI_CHAT_MODEL_ID,
+    onComplete: (answer) => { persisted.push(answer); },
+  });
+  const title = await generateConversationTitle('First question', { modelId: KIMI_CHAT_MODEL_ID, signal });
+
+  // Kimi's reasoning_content stays off the wire; only the answer streams.
+  assert.equal(c.text().join(''), 'Kimi answer');
+  assert.deepEqual(c.sent, [{ event: 'done', data: { requestId: 'req-kimi' } }]);
+  assert.deepEqual(persisted, ['Kimi answer']);
+  assert.equal(title, 'Kimi title');
+  assert.equal(request.mock.callCount(), 2);
+
+  const bodies = request.mock.calls.map(({ arguments: [url, init] }) => {
+    assert.equal(url, endpoint);
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer kimi-test-key');
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, KIMI_CHAT_MODEL_ID);
+    assert.equal(body.reasoning_effort, 'low');
+    return body;
+  });
+  assert.equal(bodies[0].stream, true);
+  assert.deepEqual(bodies[0].messages, [...history, { role: 'user', content: 'Follow-up' }]);
+  assert.equal(bodies[1].stream, false);
 });

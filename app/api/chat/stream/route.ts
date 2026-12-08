@@ -7,7 +7,7 @@ import {
   updateConversationModel,
   updateConversationTitle,
 } from '@/lib/db/conversations';
-import { isKnownChatModel } from '@/lib/llm/catalog';
+import { KIMI_CHAT_MODEL_ID, isKnownChatModel } from '@/lib/llm/catalog';
 import {
   buildPrompt,
   generateConversationTitle,
@@ -17,7 +17,9 @@ import {
 } from '@/lib/llm/chat';
 import { classifyChatError } from '@/lib/llm/errors';
 import { emitRefusal } from '@/lib/llm/refusal';
-import { resolveRerankProvider } from '@/lib/models';
+import { buildStoredAnswer } from '@/lib/chat/stored-answer';
+import { createDisplayTools } from '@/lib/llm/tools/show-comparison';
+import { resolveChatProvider, resolveRerankProvider } from '@/lib/models';
 import { assessRetrieval } from '@/lib/rag/refusal-gate';
 import { recallChunks, RETRIEVAL, selectFinalChunks } from '@/lib/rag/retrieve';
 import { NextRequest } from 'next/server';
@@ -37,10 +39,8 @@ const MAX_HISTORY_MESSAGES = 8;
 const TEXT_PART_ID = 'text-1';
 
 // How long the stream waits after the answer finishes for the async title task
-// to flush its `title` event before closing. Title generation starts at
-// request-begin and is almost always done by the time the answer streams, so
-// this cap only matters if title-gen outlasts the whole answer; past it we
-// close anyway (the title task's own `streamOpen` guard drops the late event).
+// to flush its `title` event before closing. If the title is still pending
+// when this expires, it can be saved later without writing a late event.
 const TITLE_DRAIN_TIMEOUT_MS = 5_000;
 
 /** Resolve when `p` settles or `ms` elapses, whichever comes first; no leaked timer. */
@@ -211,6 +211,22 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Resolve chat model: client choice wins if it's in the catalog, else conversation's saved
+  // model, else server falls back to catalog default inside resolveChatProvider().
+  const requestedModel = getStringField(body, 'model');
+  const modelId =
+    requestedModel && isKnownChatModel(requestedModel) ? requestedModel : conversation.model ?? undefined;
+
+  // Validate the opt-in provider before regenerate can truncate the saved turn.
+  if (modelId === KIMI_CHAT_MODEL_ID) {
+    try {
+      resolveChatProvider(modelId);
+    } catch (err) {
+      console.error('[' + requestId + '] Kimi configuration failed:', err);
+      return Response.json(error('service_config'), { status: 503 });
+    }
+  }
+
   // At most one active run per conversation (ADR-015). Claimed synchronously
   // and before any write, so a rejected request leaves no trace in the DB.
   const registry = getChatRunRegistry();
@@ -221,12 +237,6 @@ export async function POST(request: NextRequest) {
     });
   }
   const { run } = claim;
-
-  // Resolve chat model: client choice wins if it's in the catalog, else conversation's saved
-  // model, else server falls back to catalog default inside resolveChatProvider().
-  const requestedModel = getStringField(body, 'model');
-  const modelId =
-    requestedModel && isKnownChatModel(requestedModel) ? requestedModel : conversation.model ?? undefined;
 
   // Persist on change so the picker can hydrate on reload.
   if (modelId && modelId !== conversation.model) {
@@ -284,24 +294,22 @@ export async function POST(request: NextRequest) {
       messageMetadata: { requestId, conversationId, model: modelId ?? null },
     });
 
-    // First turn only: generate the title concurrently with retrieval + the
-    // answer stream. Held in `titleTask` (not fire-and-forget) so the finally
-    // block can drain its `title` event before closing the stream.
-    let titleTask: Promise<void> | undefined;
-    if (conversation.title === DEFAULT_CONVERSATION_TITLE) {
-      titleTask = (async () => {
-        try {
-          const title = await generateConversationTitle(message, run.signal);
-          if (!title) return;
-          const updated = await updateConversationTitle(conversationId, title);
-          if (updated && streamOpen) {
-            send('title', { requestId, conversationId, title: updated.title });
-          }
-        } catch (err) {
-          console.error(`[${requestId}] title generation failed:`, err);
+    const needsTitle = conversation.title === DEFAULT_CONVERSATION_TITLE;
+    // Moonshot accounts can have a concurrency limit of one request per model.
+    const deferTitle = modelId === KIMI_CHAT_MODEL_ID;
+    const writeTitle = async () => {
+      try {
+        const title = await generateConversationTitle(message, { signal: run.signal, modelId });
+        if (!title) return;
+        const updated = await updateConversationTitle(conversationId, title);
+        if (updated && streamOpen) {
+          send('title', { requestId, conversationId, title: updated.title });
         }
-      })();
-    }
+      } catch (err) {
+        console.error(`[${requestId}] title generation failed:`, err);
+      }
+    };
+    let titleTask = needsTitle && !deferTitle ? writeTitle() : undefined;
 
     try {
       send('progress', { requestId, stage: 'searching' });
@@ -398,14 +406,21 @@ export async function POST(request: NextRequest) {
       await streamLlmAnswer({ send, write }, prompt, run.signal, requestId, {
         history,
         modelId,
-        onComplete: async (fullText: string) => {
-          if (fullText.length > 0) {
+        // Citations in an Answer Component are checked against this turn's
+        // sources, the same numbering as the prose's [n].
+        tools: createDisplayTools(retrievedChunks.length),
+        // Stored when there is something to show: prose, or a finished
+        // component. `content` carries both as text for every other reader.
+        onComplete: async (_fullText, chunks) => {
+          const answer = buildStoredAnswer(chunks, retrievedChunks);
+          if (answer) {
             await appendMessage(
               conversationId,
               'assistant',
-              fullText,
-              retrievedChunks,
+              answer.content,
+              answer.retrievedChunks,
               requestId,
+              answer.uiParts,
             );
           }
           await touchConversation(conversationId);
@@ -429,6 +444,9 @@ export async function POST(request: NextRequest) {
         message: e instanceof Error ? e.message : 'Chat failed',
       });
     } finally {
+      if (needsTitle && deferTitle && isDone() && !run.signal.aborted) {
+        titleTask = writeTitle();
+      }
       // Drain the async title task so its `data-title` part is written before
       // `finish`. Without this, on a conversation's first turn the title is
       // generated and persisted but never reaches the sidebar until reload.

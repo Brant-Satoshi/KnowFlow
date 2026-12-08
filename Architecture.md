@@ -64,9 +64,9 @@
         ▼              ▼                    ▼                    ▼
 
 [Supabase Storage]  [PostgreSQL]         [pgvector (HNSW)]     [外部模型服务]
- (上传原文)         users / sessions      chunks.embedding       OpenRouter（单网关：
-                    workspaces/members/   vector(1536) +          chat + embedding +
-                      invites             hnsw vector_cosine_ops  Cohere rerank）
+ (上传原文)         users / sessions      chunks.embedding       OpenRouter（chat、向量化、重排）
+                    workspaces/members/   vector(1536) +          Moonshot AI（Kimi chat）
+                      invites             hnsw vector_cosine_ops
                     knowledge_bases
                     files / chunks
                     conversations/messages
@@ -179,7 +179,7 @@ knowledge_bases (id uuid PK, user_id FK, workspace_id FK, name, description, vis
 files           (id uuid PK, name, type, size, status, knowledge_base_id FK NOT NULL, created_at)
 chunks          (id text PK, file_id FK, idx, text, embedding_text, document_title, section_title, meta jsonb, embedding vector(1536))
 conversations   (id uuid PK, knowledge_base_id FK, title, model, created_at, updated_at)
-messages        (id uuid PK, conversation_id FK, role, content, retrieved_chunks jsonb, created_at)
+messages        (id uuid PK, conversation_id FK, role, content, retrieved_chunks jsonb, ui_parts jsonb, created_at)
 
 -- eval（lib/db/schema/eval.ts）
 eval_datasets   (id uuid PK, name UNIQUE, description, dataset_hash, revision, case_count, created_at, updated_at)
@@ -271,8 +271,8 @@ interface RetrievedChunk {
    - 任一异常（网络/4xx/无 results）回退到原召回顺序
 4. finalChunks = reranked.slice(0, 5)                       ← 进 prompt 的"证据包"
 5. buildPrompt(question, finalChunks)                       ← 强制 [n] 引用、缺证据拒答
-6. streamLlmAnswer(...)                                     ← OpenRouter，模型 = 会话选择
-                                                              → env → catalog 第一项；
+6. streamLlmAnswer(...)                                     ← OpenRouter 或 Moonshot AI，模型 = 会话选择
+                                                              → env → catalog 默认（DEFAULT_CHAT_MODEL_ID）；
                                                               fetch + 手动解析 SSE delta
 7. onComplete → 落库 messages 行（含 retrievedChunks 快照）
 ```
@@ -286,6 +286,7 @@ interface RetrievedChunk {
 | `message-metadata` | `{ refusal: 'empty' \| 'low_score' }` | 仅拒答闸门触发时 |
 | `data-citations` | `RetrievedChunk[]`，随消息保留 | 生成开始前；只在检索到片段时发送（空召回拒答时没有） |
 | `text-delta` | `delta: string`（上游 delta 原样转发） | 每个增量 |
+| `tool-input-start` / `tool-input-delta` / `tool-input-available` / `tool-output-available` / `tool-output-error` | 展示工具 `show_comparison` 的 part（ADR-017）；前端只渲染 `output-available` 的 `output` | 正文之后，最多一个组件；只发给 `supportsTools` 的模型 |
 | `data-title` | `conversationId, title`；transient | 新会话首问，`finish` 之前 |
 | `finish` | `finishReason: 'stop'`（客户端据此区分"生成结束"和"断线"） | 本轮入库之后 |
 | `error` | `errorText` = `ChatErrorCode` | 任一阶段抛错 |
@@ -349,10 +350,10 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 * **选择严格拒答**：prompt 显式 "If the answer cannot be found in the context, say: I couldn't find relevant information in the knowledge base."
 * 代价：观感不如"什么都答"，但可信度与引用一致性显著更高。
 
-### 6.6 单 provider（OpenRouter）+ 运行时模型选择
+### 6.6 模型服务与会话级选择
 
-* chat / embedding / rerank 三条链路统一通过 `lib/models.ts` 解析为 OpenRouter 配置，单 `OPENROUTER_API_KEY` 覆盖全部。
-* chat 的具体 model 不再绑死 env：由 `lib/llm/catalog.ts` 维护一张 preset 列表，前端下拉框按对话切换；选中的 model id 持久化到 `conversations.model` 列。`resolveChatProvider(modelId?)` 接受可选参数,优先级为 参数 → `OPENROUTER_CHAT_MODEL` env → catalog 第一项。
+* `lib/models.ts` 为 OpenRouter 聊天模型、向量化和重排读取 `OPENROUTER_API_KEY`。选中 Kimi K3.1 Pro 时，回答和会话标题使用 `KIMI_API_KEY` 直连 Moonshot AI（流式回答同样走 `@openrouter/ai-sdk-provider`，只把 baseURL 指向 Moonshot 的兼容接口）。
+* chat 的具体 model 不再绑死 env：由 `lib/llm/catalog.ts` 维护一张 preset 列表，前端下拉框按对话切换；选中的 model id 持久化到 `conversations.model` 列。`resolveChatProvider(modelId?)` 接受可选参数,优先级为 参数 → `OPENROUTER_CHAT_MODEL` env → catalog 默认（`DEFAULT_CHAT_MODEL_ID` = Claude Haiku 4.5，支持工具）。
 * embedding / rerank 仍是 env-only —— 运行时切换 embedding provider 没意义（旧 chunk 向量空间不可比),要换必须重建索引。
 * 没有引入 SDK，保留裸 `fetch`，错误信息可控、依赖最小。
 
@@ -415,7 +416,8 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 * 一个对话同一时刻最多一个进行中的生成；第二次 POST 返回 409 `active_run_exists { activeRunId }`，客户端转去重连。
 * 重连：`GET /api/chat/stream/[conversationId]` 先发缓冲里的全部块再跟随实时输出，没有则 204（`finish` 在入库之后才发，所以此时库里已是最终消息）。keepalive 由每个响应自己加，不进缓冲。
 * 客户端（`lib/hooks/use-chat-stream.ts`）：流关闭但没收到 `finishReason` 就当断线，按 1/2/4/8/16s ±20% 退避重试（`lib/llm/reconnect-policy.ts`），`online` 事件立即重试，连续 5 次失败后提供手动重连。页面内重连前先删掉半截助手消息，否则完整重放会让文字和引用重复；删掉的内容在重放追上前继续显示。
-* 停止：`DELETE /api/chat/stream/[conversationId]?runId=`，幂等，`runId` 不匹配什么都不做；半截答案照常入库，本轮以 `finish` 结束。
+* 停止：`DELETE /api/chat/stream/[conversationId]?runId=`，幂等，`runId` 不匹配什么都不做；半截答案照常入库（没拿到 output 的工具 part 不入库），本轮以 `finish` 结束。
+* 入库形态（ADR-017）：`messages.ui_parts` 按流出顺序存 text、展示工具结果和 `data-citations`；同一次 INSERT 从中派生 `content`（正文 + 组件的确定性文本序列化）和 `retrieved_chunks`（`buildStoredAnswer`，`lib/chat/stored-answer.ts`）。有正文或至少一个成功的组件才入库。加载历史时有 `uiParts` 的消息原样还原，旧消息仍由 `content` + `retrieved_chunks` 拼回。
 * 限制：只适用于单个长驻进程，进程重启会丢掉进行中的生成；多实例 / serverless 下重连可能落到别的实例而拿到 204。
 * 助手消息 id 由服务端生成（= `requestId` = `runId`）；用户消息 id 由客户端生成（`userMessageId`），server 按它落库，regenerate 也靠它定位。
 
@@ -435,7 +437,7 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 ## 9. 安全与合规（当前底线）
 
 * **认证与多租户**：session cookie 认证（opaque token 存 `sessions` 表，见 ADR 006）；每个 KB 归属一个 workspace，所有 KB 相关 API 经 `lib/authz/access.ts` 守卫（`knowledge_bases ⨝ workspace_members` join），跨租户返回 404、匿名 401（见 ADR 007）。协作走邀请码（`workspace_invites`，token 唯一、可过期、可撤销，见 ADR 008）。
-* **Prompt 注入防护**：system 指令固定在 `buildPrompt`，不接受用户改写；目前没有 tool calling，所以工具白名单也尚未需要。
+* **Prompt 注入防护**：system 指令固定在 `buildPrompt`，不接受用户改写；tool calling 只有展示工具（ADR-017）：工具由服务端按 `supportsTools` 决定是否下发，只做校验和展示，结果不回传给模型（单步），不能检索或写入。
 * **数据隔离**：`searchChunks` 强制按 `knowledgeBaseId` JOIN `files` 过滤，跨 KB 不会串。`POST /api/chat/stream` 也校验 conversation 属于传入的 KB。
 * **敏感信息**：日志里只打 `requestId` + 错误 message，**不打**用户原文或 chunk 内容。原始文件 blob 走 Supabase Storage，依赖其 bucket 权限设置。
 * **环境变量**：`.env*` 在 `.gitignore` 里；任何密钥泄露需走 rotate 流程。
@@ -448,6 +450,7 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 
 * `RERANK_ENABLED`、`OPENROUTER_RERANK_MODEL`
 * `OPENROUTER_CHAT_MODEL`（兜底；前端 picker 优先）
+* `KIMI_API_KEY`、`KIMI_BASE_URL`（Kimi 直连，默认中国站）
 * `OPENROUTER_EMBEDDING_MODEL`、`OPENROUTER_EMBEDDING_DIMENSIONS`（默认 `text-embedding-3-small` / 1536）
 * 数据库连接（`DATABASE_URL`）
 
@@ -474,7 +477,7 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 * 五个固定页面 + 完整 API CRUD
 * session 认证 + workspace 多租户隔离（app 层守卫）+ 邀请制协作（成员/角色/邀请码）
 * 多 KB 隔离 + 会话 + 历史消息持久化
-* 上传 → 解析 → 分块 → 向量化 → HNSW 检索 → Cohere rerank → OpenRouter 流式生成
+* 上传 → 解析 → 分块 → 向量化 → HNSW 检索 → Cohere rerank → OpenRouter 或 Moonshot AI 流式生成
 * 检索 metadata 过滤（fileIds / fileTypes / titleQuery，chat/search/eval 通用）
 * 引用面板、SSE progress、abort、regenerate、会话标题自动生成
 * `/eval` curated 数据集双跑对比（with/without rerank）+ LLM judge（faithfulness / answer relevance）+ 历史回看

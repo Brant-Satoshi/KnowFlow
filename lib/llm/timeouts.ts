@@ -1,7 +1,7 @@
 import type { TextStreamPart, ToolSet } from 'ai';
 
 /**
- * Deadlines for every OpenRouter call. Without them a hung provider hangs the
+ * Deadlines for upstream model calls. Without them a hung provider hangs the
  * request forever: the client's idle watchdog cannot save us, because the chat
  * route's own 15s SSE keepalive keeps the browser's connection looking alive
  * even when the upstream has gone silent (see streamLlmAnswer).

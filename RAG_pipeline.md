@@ -1,6 +1,6 @@
 # RAG Pipeline 架构与流程
 
-本文说明当前项目的 RAG（Retrieval-Augmented Generation）架构、端到端数据流、关键模块职责和主要调参点。项目是 Next.js App Router 应用，核心存储是 PostgreSQL + pgvector，模型调用走 OpenRouter 兼容接口。
+本文说明当前项目的 RAG（Retrieval-Augmented Generation）架构、端到端数据流、关键模块职责和主要调参点。项目是 Next.js App Router 应用，核心存储是 PostgreSQL + pgvector，向量化与重排走 OpenRouter，聊天生成按模型走 OpenRouter 或 Moonshot AI。
 
 ---
 
@@ -203,7 +203,7 @@ await streamLlmAnswer({ send, write }, prompt, run.signal, requestId, {
 5. 读取最近 8 条历史消息作为 LLM chat history。
 6. 先持久化用户消息（regenerate 时改为保留 `userMessageId` 那条、删掉其后的消息），再开始流式输出。
 
-如果会话仍是默认标题，会异步生成标题，不阻塞主 RAG 流程。
+如果会话仍是默认标题，会生成会话标题。Kimi 会等回答完成再生成标题，避免两个请求占用同一模型的并发额度。
 
 ### 4.2 Query Embedding
 
@@ -330,19 +330,25 @@ context 格式：
 
 ### 4.7 LLM 流式生成
 
-`streamLlmAnswer()` 用 AI SDK 的 `streamText` + `@openrouter/ai-sdk-provider`（ADR-017）调用 OpenRouter chat completions，`maxRetries: 0`（一次回答只发一次请求）。回答的 part 由 `toUIMessageStream({ sendStart: false, sendFinish: false, sendReasoning: false })` 生成，过滤掉 step / error / abort 后写进本次生成；错误由路由按 `ChatErrorCode` 报告：
+`streamLlmAnswer()` 用 AI SDK 的 `streamText` + `@openrouter/ai-sdk-provider`（ADR-017）调用兼容 OpenAI 的 Chat Completions 接口（OpenRouter；Kimi K3.1 Pro 时把 baseURL 指向 Moonshot AI），`maxRetries: 0`（一次回答只发一次请求）。回答的 part 由 `toUIMessageStream({ sendStart: false, sendFinish: false, sendReasoning: false })` 生成，过滤掉 step / error / abort 后写进本次生成；错误由路由按 `ChatErrorCode` 报告：
 
 ```typescript
+const tools = options.tools && chatModelSupportsTools(provider.model) ? options.tools : undefined;
 streamText({
   model: openrouter.chat(provider.model),
   messages: [
+    ...(tools ? [{ role: 'system', content: DISPLAY_TOOL_GUIDANCE }] : []),
     ...history,
     { role: 'user', content: prompt },
   ],
+  tools,                       // createDisplayTools(retrievedChunks.length)
+  stopWhen: stepCountIs(1),    // 工具结果不回传给模型
   abortSignal: deadline.signal,
   maxRetries: 0,
 })
 ```
+
+展示工具（ADR-017）只发给 catalog 里标了 `supportsTools` 的模型；其他模型的请求和改动前完全一样（无工具、无 system 提示）。`show_comparison` 的 `execute` 只做校验：引用号必须落在本轮 `data-citations` 的 1..N 内并去重，`values` 补齐或截断到主体数。
 
 模型选择优先级：
 
@@ -350,6 +356,8 @@ streamText({
 2. `conversations.model` 已保存的模型。
 3. `OPENROUTER_CHAT_MODEL`。
 4. catalog 默认模型。
+
+选中 Kimi K3.1 Pro 时，`KIMI_API_KEY` 用于直连 Moonshot AI。请求使用 `reasoning_effort: 'low'`，流式响应只转发答案文本。
 
 流式响应中的每个 text delta 会继续转发给浏览器（UI Message Stream，ADR-014）：
 
@@ -359,21 +367,27 @@ data: {"type":"text-delta","id":"text-1","delta":"..."}
 
 ### 4.8 结果持久化
 
-LLM 完成后，`onComplete` 会写入助手消息：
+LLM 完成后（含停止、中途失败），`onComplete` 拿到写给客户端的全部 part，按 ADR-017 入库：
 
 ```typescript
-await appendMessage(
-  conversationId,
-  'assistant',
-  fullText,
-  retrievedChunks,
-  requestId,
-);
-
+const answer = buildStoredAnswer(chunks, retrievedChunks);
+if (answer) {
+  await appendMessage(
+    conversationId,
+    'assistant',
+    answer.content,
+    answer.retrievedChunks,
+    requestId,
+    answer.uiParts,
+  );
+}
 await touchConversation(conversationId);
 ```
 
-`retrievedChunks` 会存入 `messages.retrieved_chunks`，用于后续重新打开会话时恢复引用面板。
+- `ui_parts`：text、展示工具结果、`data-citations`，按流出顺序；没拿到 output 的工具 part 不存。重新打开会话时原样还原。
+- `content`：正文 + 每个组件的确定性文本序列化（Markdown 表格，行内带有效引用），历史、Python 服务、标题生成都读它。
+- `retrieved_chunks`：同以前，用于恢复引用面板；旧消息（没有 `ui_parts`）仍由它和 `content` 拼回。
+- 既没有正文、也没有成功组件的一轮不入库。
 
 ---
 
@@ -390,6 +404,8 @@ data-progress    { stage: "reranked", finalCount, rerankSkipped }
 data-citations   [RetrievedChunk, ...]                       ← 随消息保留；仅当检索到片段
 data-progress    { stage: "generating" }
 text-start / text-delta { delta } × N / text-end
+tool-input-start → tool-input-delta × N → tool-input-available → tool-output-available | tool-output-error
+                                                             ← 仅 supportsTools 模型、模型决定调用 show_comparison 时
 finish           { finishReason: "stop" }                    ← 入库之后
 ```
 
@@ -514,7 +530,8 @@ Eval 相关代码在：
 | `lib/db/eval-datasets.ts` | 评测集读写（快照、行锁、revision / dataset_hash 维护） |
 | `lib/eval/validate.ts` | `lintGoldset` / `preflightDataset` |
 | `lib/eval/dataset.ts` | 内置评测集 olympus / olympus-zh 的种子模板（仅 `pnpm seed:demo` 使用） |
-| `lib/eval/runner.ts` | 跑 RAG case、对比 rerank 分支 |
+| `lib/eval/runner.ts` | 跑 RAG case、对比 rerank 分支；`displayTools` 开关 |
+| `lib/eval/answer-citations.ts` | 走聊天路径生成、引用主分 / 正文 / 组件命中、旧口径 |
 | `lib/eval/metrics.ts` | Hit@K、precision、NDCG、MRR 等指标 |
 | `lib/eval/relevance.ts` | retrieved chunk 相关性打分 |
 | `lib/eval/judge.ts` | LLM judge（faithfulness / answer relevance） |
@@ -523,7 +540,7 @@ Hit@K 仅对可回答问题取平均：前 K 条存在 grade ≥ 2 的结果计 
 
 历史 `recall_at_k` 原值保留，页面单列为旧口径 Hit@5；新结果写入 `hit_at_k`，上线前运行迁移 017。
 
-Eval 和聊天链路复用 `recallChunks()`、`selectFinalChunks()`、`buildPrompt()`、`generateAnswer()`，因此 hybrid scope/filter 与排序逻辑不会产生两套实现。
+Eval 和聊天链路复用 `recallChunks()`、`selectFinalChunks()`、`buildPrompt()`，生成走和聊天同一个 `streamLlmAnswer()`（`generateEvalAnswer`，`lib/eval/answer-citations.ts`），默认带展示工具，`displayTools: false` 即去掉工具的对照组（ADR-017），因此 hybrid scope/filter、排序和生成都不会产生两套实现。引用打分：主分 `groundedCitationHit` 把正文 `[n]` 和组件引用取并集去重、按相关性标注（grade ≥ 2）判命中，另分报正文 / 组件命中；旧的「正则 + 关键词」`citationHit` 只看正文，保留为旧口径，不与主分直接比较。评委看的是正文 + 组件序列化后的完整可见回答。新分数只出现在 run 结果里，不入库。
 
 检索级 vector / hybrid A/B 使用：
 

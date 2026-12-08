@@ -126,7 +126,21 @@ async function uploadAndIndex(request: APIRequestContext, kbId: string) {
   expect(parse.ok()).toBeTruthy()
 }
 
-type StoredMessage = { id: string; role: string; content: string }
+type StoredMessage = {
+  id: string
+  role: string
+  content: string
+  uiParts?: { type: string; text?: string }[] | null
+}
+
+/** The answer's prose as streamed: its stored text parts, or `content` for a prose-only row. */
+function storedProse(m: StoredMessage): string {
+  if (!m.uiParts) return m.content
+  return m.uiParts
+    .filter((p) => p.type === "text")
+    .map((p) => p.text)
+    .join("")
+}
 
 async function listMessages(request: APIRequestContext, conversationId: string): Promise<StoredMessage[]> {
   const res = await request.get(`/api/conversations/${conversationId}`)
@@ -229,9 +243,10 @@ test.describe("Chat — resumable runs and explicit stop (real services)", () =>
     const replayedText = textOf(replay)
     expect(replayedText.startsWith(seenBeforeDrop)).toBe(true)
 
-    // The replay is the same run the DB stored, not a second generation.
+    // The replay is the same run the DB stored, not a second generation. Compare
+    // the prose: `content` also carries any Answer Component as text (ADR-017).
     const stored = await waitForStoredAnswer(request, conversationId, first.runId)
-    expect(replayedText).toBe(stored.content)
+    expect(replayedText).toBe(storedProse(stored))
   })
 
   test("with no active run, reconnect answers 204", async ({ request }) => {
@@ -258,7 +273,7 @@ test.describe("Chat — resumable runs and explicit stop (real services)", () =>
     expect(chunks.some((c) => c.type === "error")).toBe(false)
 
     const stored = await waitForStoredAnswer(request, conversationId, first.runId)
-    expect(stored.content).toBe(textOf(chunks))
+    expect(storedProse(stored)).toBe(textOf(chunks))
 
     const again = await stopRun(request, conversationId, first.runId)
     expect(again.status).toBe(200)
@@ -278,7 +293,7 @@ test.describe("Chat — resumable runs and explicit stop (real services)", () =>
     const chunks = await current.stream.readToEnd()
     expect(chunks.at(-1)?.type).toBe("finish")
     const stored = await waitForStoredAnswer(request, conversationId, current.runId)
-    expect(stored.content).toBe(textOf(chunks))
+    expect(storedProse(stored)).toBe(textOf(chunks))
   })
 
   test("stop and reconnect: 401 when signed out, 404 for another workspace's conversation", async ({
