@@ -14,7 +14,7 @@ export const CHAT_MODELS: ChatModelOption[] = [
   { id: 'openrouter/free', label: 'Auto' },
   { id: 'anthropic/claude-haiku-4-5', label: 'Claude Haiku 4.5', supportsTools: true },
   { id: 'deepseek/deepseek-chat-v3.1', label: 'DeepSeek Chat 3.1', supportsTools: true },
-  { id: KIMI_CHAT_MODEL_ID, label: 'Kimi K3.1 Pro' },
+  { id: KIMI_CHAT_MODEL_ID, label: 'Kimi K3.1 Pro', supportsTools: true },
   { id: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B', free: true },
 ];
 

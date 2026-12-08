@@ -8,7 +8,7 @@
  * Use a knowledge base holding only the dataset's own fixture: a bilingual KB
  * lets one language's document answer the other's negatives.
  *
- *   pnpm eval:display-tools -- --knowledge-base-id=<uuid> --dataset-id=<uuid> [--judge=off]
+ *   pnpm eval:display-tools -- --knowledge-base-id=<uuid> --dataset-id=<uuid> [--model=<catalog id>] [--serial] [--judge=off]
  */
 import { config } from 'dotenv';
 import { isValidUuid } from '@/lib/validation';
@@ -32,17 +32,25 @@ async function main() {
   if (!knowledgeBaseId || !isValidUuid(knowledgeBaseId)) throw new Error('Missing --knowledge-base-id=<uuid>.');
   if (!datasetId || !isValidUuid(datasetId)) throw new Error('Missing --dataset-id=<uuid>.');
   const judge = readFlag('judge') !== 'off';
+  const modelId = readFlag('model');
+  // One model call at a time, for a provider account limited to 1 concurrent request.
+  const serial = process.argv.includes('--serial');
 
-  const [{ getEvalDatasetSnapshot }, { runComparison }, { resolveChatProvider }] = await Promise.all([
-    import('@/lib/db/eval-datasets'),
-    import('@/lib/eval/runner'),
-    import('@/lib/models'),
-  ]);
+  const [{ getEvalDatasetSnapshot }, { runComparison }, { resolveChatProvider }, { chatModelSupportsTools }] =
+    await Promise.all([
+      import('@/lib/db/eval-datasets'),
+      import('@/lib/eval/runner'),
+      import('@/lib/models'),
+      import('@/lib/llm/catalog'),
+    ]);
+  const model = resolveChatProvider(modelId).model;
+  // An unflagged model gets no tools, so both arms would send the same request.
+  if (!chatModelSupportsTools(model)) throw new Error(`Model ${model} is not flagged supportsTools; the arms would be identical.`);
   const snapshot = await getEvalDatasetSnapshot(datasetId);
   if (!snapshot) throw new Error(`Eval dataset ${datasetId} not found.`);
 
   const run = async (displayTools: boolean): Promise<EvalRunResult> =>
-    (await runComparison(snapshot.cases, { knowledgeBaseId, judge, useRerank: true, displayTools })).withRerank;
+    (await runComparison(snapshot.cases, { knowledgeBaseId, judge, useRerank: true, displayTools, modelId, serial })).withRerank;
 
   // Sequential: the arms must not compete for the same rate limits.
   const off = await run(false);
@@ -50,7 +58,7 @@ async function main() {
 
   console.log(
     `Display Tools before/after — dataset=${snapshot.name} (${snapshot.cases.length} cases), ` +
-      `model=${resolveChatProvider().model}, rerank=on, judge=${judge ? 'on' : 'off'}`,
+      `model=${model}, rerank=on, judge=${judge ? 'on' : 'off'}`,
   );
   console.log(`Knowledge base: ${knowledgeBaseId}\n`);
   console.log('| Metric | Tools off | Tools on | On − Off |');
