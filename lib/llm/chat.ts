@@ -26,23 +26,12 @@ type ChatApiResponse = {
 
 export type SseEventName = 'meta' | 'token' | 'done' | 'error' | 'progress' | 'title';
 
-export function formatSse(event: SseEventName, data: unknown): string {
-  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-}
-
 export type SseSend = (event: SseEventName, data: unknown) => void;
 
 export type ChatHistoryMessage = {
   role: 'user' | 'assistant';
   content: string;
 };
-
-export interface StreamAnswerOptions {
-  history?: ChatHistoryMessage[];
-  extraMeta?: Record<string, unknown>;
-  onComplete?: (fullText: string) => Promise<void> | void;
-  modelId?: string;
-}
 
 export function buildPrompt(question: string, chunks: Chunk[]) {
   const numberedContext = formatChunks(chunks);
@@ -261,47 +250,6 @@ export async function streamLlmAnswer(
   } finally {
     deadline.dispose();
   }
-}
-
-/**
- * Backwards-compatible wrapper around streamLlmAnswer that returns a complete
- * SSE ReadableStream including the `meta` event. Kept for non-chat callers
- * (e.g. /eval) that don't need fine-grained progress signalling.
- */
-export async function streamAnswer(
-  prompt: string,
-  signal: AbortSignal,
-  requestId: string,
-  options?: StreamAnswerOptions,
-): Promise<ReadableStream<Uint8Array>> {
-  const extraMeta = options?.extraMeta;
-  const encoder = new TextEncoder();
-
-  return new ReadableStream<Uint8Array>({
-    start: async (controller) => {
-      const send: SseSend = (event, data) => {
-        controller.enqueue(encoder.encode(formatSse(event, data)));
-      };
-      send('meta', { requestId, ...extraMeta });
-      try {
-        const write = (chunk: UIMessageChunk) => {
-          if (chunk.type === 'text-delta') send('token', { delta: chunk.delta });
-        };
-        await streamLlmAnswer({ send, write }, prompt, signal, requestId, {
-          history: options?.history,
-          onComplete: options?.onComplete,
-          modelId: options?.modelId,
-        });
-      } catch (err) {
-        send('error', {
-          requestId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      } finally {
-        controller.close();
-      }
-    },
-  });
 }
 
 export interface GenerateAnswerOptions {
