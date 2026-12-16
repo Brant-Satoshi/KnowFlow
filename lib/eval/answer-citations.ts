@@ -86,7 +86,7 @@ export function legacyCitationHit(prose: string, expectedKeywords: string[], out
  */
 export async function generateEvalAnswer(
   prompt: string,
-  opts: { signal?: AbortSignal; tools?: ToolSet },
+  opts: { signal?: AbortSignal; tools?: ToolSet; modelId?: string },
 ): Promise<GeneratedAnswer> {
   const chunks: UIMessageChunk[] = [];
   let failure: unknown = null;
@@ -102,7 +102,7 @@ export async function generateEvalAnswer(
     prompt,
     opts.signal ?? new AbortController().signal,
     `eval-${crypto.randomUUID()}`,
-    { tools: opts.tools },
+    { tools: opts.tools, modelId: opts.modelId },
   );
   if (failure || !done) throw new Error(`LLM request failed: ${JSON.stringify(failure)}`);
   const answer = generatedAnswerFrom(chunks);
