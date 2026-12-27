@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { UIMessage } from 'ai';
-import { answerSegments, componentCitationIndices } from './answer-components';
+import { answerSegments, componentCitationIndices, holdTrailingSegment } from './answer-components';
 
 const comparison = (state: string, citations: number[][]) => ({
   type: 'tool-show_comparison',
@@ -43,4 +43,23 @@ test('a component-only answer is one comparison segment', () => {
 test('component citations count only once the validated output has arrived', () => {
   assert.deepEqual(componentCitationIndices(message([comparison('output-available', [[2], [3, 2]])])), [2, 3, 2]);
   assert.deepEqual(componentCitationIndices(message([comparison('input-available', [[2]])])), []);
+});
+
+test('the trailing partial word of the streaming text is held back', () => {
+  const parts = message([{ type: 'data-citations', data: [] }, { type: 'text', text: 'Zeus rules the sk' }]).parts;
+  assert.deepEqual(holdTrailingSegment(parts), [parts[0], { type: 'text', text: 'Zeus rules the ' }]);
+});
+
+test('prose after a component does not repeat in the prose before it', () => {
+  const parts = message([
+    { type: 'text', text: 'Before the table.' },
+    comparison('output-available', [[1]]),
+    { type: 'text', text: 'After the tab' },
+  ]).parts;
+  assert.deepEqual(holdTrailingSegment(parts), [parts[0], parts[1], { type: 'text', text: 'After the ' }]);
+});
+
+test('prose followed by a component is complete, so nothing is held back', () => {
+  const parts = message([{ type: 'text', text: 'Before the table.' }, comparison('input-streaming', [])]).parts;
+  assert.equal(holdTrailingSegment(parts), parts);
 });
