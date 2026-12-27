@@ -1,4 +1,5 @@
 import type { UIMessage } from "ai"
+import { trailingSegmentStart } from "@/components/markdown/stream-fade"
 import type { Comparison } from "@/lib/types"
 
 /**
@@ -46,4 +47,17 @@ export function answerSegments(parts: UIMessage["parts"]): AnswerSegment[] {
     }
   }
   return segments
+}
+
+/**
+ * Hold back the partial word at the end of a streaming answer. Only a last part
+ * that is text can still be growing; prose before a component is complete.
+ * Returns `parts` itself when there is nothing to hold back.
+ */
+export function holdTrailingSegment<P extends UIMessage["parts"][number]>(parts: P[]): P[] {
+  const last = parts[parts.length - 1]
+  if (last?.type !== "text") return parts
+  const boundary = trailingSegmentStart(last.text)
+  if (boundary === last.text.length) return parts
+  return [...parts.slice(0, -1), { ...last, text: last.text.slice(0, boundary) }]
 }

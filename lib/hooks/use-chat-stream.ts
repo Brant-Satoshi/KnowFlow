@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport, type UIMessage } from "ai"
-import { trailingSegmentStart } from "@/components/markdown/stream-fade"
 import { httpClient } from "@/lib/http/client"
 import { isChatErrorCode, type ChatErrorCode } from "@/lib/llm/errors"
 import {
@@ -15,7 +14,7 @@ import {
 } from "@/lib/llm/reconnect-policy"
 import { RUN_ID_HEADER } from "@/lib/llm/ui-stream-response"
 import { citedIndices } from "@/lib/chat/citations"
-import { componentCitationIndices } from "@/lib/chat/answer-components"
+import { componentCitationIndices, holdTrailingSegment } from "@/lib/chat/answer-components"
 import type { RefusalReason, RetrievalFilter, RetrievedChunk, StoredMessage } from "@/lib/types"
 
 interface UseChatStreamParams {
@@ -470,16 +469,9 @@ export function useChatStream({
     if (status !== "streaming") return visibleMessages
     const last = visibleMessages[visibleMessages.length - 1]
     if (!last || last.role !== "assistant") return visibleMessages
-    const text = getMessageText(last)
-    const boundary = trailingSegmentStart(text)
-    if (boundary === text.length) return visibleMessages
-    const held: ChatUIMessage = {
-      ...last,
-      parts: last.parts.map((part) =>
-        part.type === "text" ? { ...part, text: text.slice(0, boundary) } : part
-      ),
-    }
-    return [...visibleMessages.slice(0, -1), held]
+    const parts = holdTrailingSegment(last.parts)
+    if (parts === last.parts) return visibleMessages
+    return [...visibleMessages.slice(0, -1), { ...last, parts }]
   }, [visibleMessages, status])
 
   // Sources per message, cached by message object so unchanged messages hand
