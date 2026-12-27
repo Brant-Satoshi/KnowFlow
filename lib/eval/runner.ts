@@ -61,6 +61,13 @@ export interface RunCuratedEvalOpts {
    * before/after: the same request, minus tools.
    */
   displayTools?: boolean;
+  /** Chat catalog model id (`lib/llm/catalog.ts`); omitted = chat's env default. */
+  modelId?: string;
+  /**
+   * One model call at a time: cases and both rerank branches run in sequence.
+   * For providers with a concurrency limit of 1 (e.g. a Moonshot account tier).
+   */
+  serial?: boolean;
 }
 
 interface JudgeScores {
@@ -86,7 +93,7 @@ export async function runComparison(
 ): Promise<EvalRunComparison> {
   const datasetHash = hashDataset(cases);
 
-  const perCase = await mapLimit(cases, CASE_CONCURRENCY, async (c) => {
+  const perCase = await mapLimit(cases, opts.serial ? 1 : CASE_CONCURRENCY, async (c) => {
     return runCase(c, opts);
   });
 
@@ -140,10 +147,15 @@ async function runCase(c: EvalCase, opts: RunCuratedEvalOpts): Promise<PerCaseRe
     console.error('[eval/runner] recall error:', e);
   }
 
-  const [withRerankBranch, withoutRerankBranch] = await Promise.all([
-    runBranch(c, recalled, recallError, true, opts),
-    runBranch(c, recalled, recallError, false, opts),
-  ]);
+  const [withRerankBranch, withoutRerankBranch] = opts.serial
+    ? [
+        await runBranch(c, recalled, recallError, true, opts),
+        await runBranch(c, recalled, recallError, false, opts),
+      ]
+    : await Promise.all([
+        runBranch(c, recalled, recallError, true, opts),
+        runBranch(c, recalled, recallError, false, opts),
+      ]);
 
   const outOfScope = isOutOfScope(c);
 
@@ -215,6 +227,7 @@ async function runBranch(
       } else {
         answer = await generateEvalAnswer(buildPrompt(c.question, finalChunks), {
           signal,
+          modelId: opts.modelId,
           tools: opts.displayTools === false ? undefined : createDisplayTools(finalChunks.length),
         });
       }
