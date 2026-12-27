@@ -165,11 +165,17 @@ test.describe("Chat — refuses instead of inventing (real services)", () => {
     await uploadAndIndex(request, kbId, "sample.txt", readFileSync(TXT_FIXTURE))
     const conversationId = await createConversation(request, kbId)
 
+    // The knowledge base has a document, but the filter scopes retrieval to PDFs
+    // and it holds none, so the final chunk set is empty. A plain off-topic
+    // question can't get there: with RETRIEVAL.maxDistance = 1.0 (no cutoff, PR
+    // #59) any indexed document is always recalled, and the LLM — not the gate —
+    // does the refusing.
     const chunks = await ask(
       request,
       kbId,
       conversationId,
       "What is the best way to cook a risotto?",
+      { filter: { fileTypes: ["pdf"] } },
     )
 
     expectServerSideRefusal(chunks, "empty")
@@ -305,6 +311,14 @@ test.describe("Chat — refuses instead of inventing (real services)", () => {
 
     const sendBtn = page.getByRole("button", { name: "Send", exact: true })
     await expect(sendBtn).toBeEnabled({ timeout: 120_000 })
+
+    // Scope retrieval to PDFs (the knowledge base holds only a .txt) so the gate
+    // refuses server-side; see the API test above for why an off-topic question
+    // alone no longer does.
+    await page.getByRole("button", { name: "Retrieval filters" }).click()
+    await page.getByRole("menuitemcheckbox", { name: "PDF" }).click()
+    await page.keyboard.press("Escape")
+
     await sendBtn.click()
 
     const assistantMessage = page.locator('[data-testid="assistant-message"]').first()
