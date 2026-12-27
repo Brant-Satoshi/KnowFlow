@@ -57,7 +57,7 @@ https://github.com/user-attachments/assets/cc1b0de6-60f3-4ed1-a3da-a63f55f33c7b
   </tr>
 </table>
 
-技术栈：Next.js 16（React 19）· PostgreSQL + pgvector（Supabase 托管）· OpenRouter（chat + embeddings + Cohere rerank）· Supabase Storage（文件 blob）· Tailwind v4 + Radix UI。
+技术栈：Next.js 16（React 19）· PostgreSQL + pgvector（Supabase 托管）· OpenRouter（聊天、向量化和 Cohere 重排）· 月之暗面（Kimi 聊天）· Supabase Storage（文件 blob）· Tailwind v4 + Radix UI。
 
 <div align="right">
 
@@ -140,13 +140,15 @@ Python 服务目前独立运行，Next.js 仍用 `pnpm dev` 启动。检索需�
 | 变量 | 用途 |
 | --- | --- |
 | `DATABASE_URL` | Postgres 连接串（必须装了 `pgvector`） |
-| `OPENROUTER_API_KEY` | chat / embedding / rerank 共用同一个 OpenRouter key |
+| `OPENROUTER_API_KEY` | 向量化、重排和 OpenRouter 聊天模型使用的密钥 |
 | `OPENROUTER_BASE_URL` | 默认 `https://openrouter.ai/api/v1` |
 | `OPENROUTER_CHAT_MODEL` | 当前端 picker 未选模型时的兜底；否则走 catalog 默认（`lib/llm/catalog.ts`） |
 | `OPENROUTER_EMBEDDING_MODEL` | 默认 `text-embedding-3-small` |
 | `OPENROUTER_EMBEDDING_DIMENSIONS` | `text-embedding-3*` 默认 1536 |
 | `OPENROUTER_RERANK_MODEL` | 默认 `cohere/rerank-v3.5` |
 | `NEXT_PUBLIC_SUPABASE_URL`、`NEXT_PUBLIC_SUPABASE_ANON_KEY` | 上传文件 blob 用的 Supabase Storage |
+
+在 `.env.local` 中设置 `KIMI_API_KEY`，然后在聊天模型下拉菜单中选择 **Kimi K3.1 Pro**。回答和会话标题直接调用月之暗面 API。知识库检索仍通过 OpenRouter 做问题向量化和重排。`KIMI_BASE_URL` 默认为 `https://api.moonshot.cn/v1`。如果使用国际站签发的密钥，请设为 `https://api.moonshot.ai/v1`。
 
 可选：
 - `RERANK_ENABLED=false` —— 关掉 rerank 阶段

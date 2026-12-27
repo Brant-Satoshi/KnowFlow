@@ -250,7 +250,7 @@ export default function ChatPage() {
     try {
       const data = await httpClient.post<{ conversation: ConversationSummary }>(
         "/api/conversations",
-        { knowledgeBaseId }
+        { knowledgeBaseId, model: selectedModel }
       )
       if (!data?.conversation) {
         throw new Error(t.conversationCreateFailed)
@@ -269,7 +269,7 @@ export default function ChatPage() {
       creatingConversationRef.current = false
       setCreatingConversation(false)
     }
-  }, [currentConversationId, knowledgeBaseId, skipNextHydration, syncChatIdToUrl, showErrorToast, t.conversationCreateFailed])
+  }, [currentConversationId, knowledgeBaseId, selectedModel, skipNextHydration, syncChatIdToUrl, showErrorToast, t.conversationCreateFailed])
 
   const handleSelectConversation = useCallback(
     (id: string) => {

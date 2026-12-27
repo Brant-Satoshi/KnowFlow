@@ -346,22 +346,6 @@ export function GradeBadge({ grade, label }: { grade: number; label: string }) {
   );
 }
 
-export function TopKRow({ hits }: { hits: { k: number; hit: boolean }[] }) {
-  return (
-    <div className="flex items-center gap-4">
-      {hits.map(({ k, hit }) => (
-        <span
-          key={k}
-          className="text-[12px] font-mono tabular-nums"
-          style={{ color: hit ? EVAL_POSITIVE_INK : EVAL_MUTED, fontWeight: hit ? 600 : 400 }}
-        >
-          {hit ? '✓' : '–'}&thinsp;k={k}
-        </span>
-      ))}
-    </div>
-  );
-}
-
 export function AnswerPanel({
   label,
   text,

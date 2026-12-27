@@ -3,6 +3,7 @@ import {
   ConversationWithMessages,
   RetrievedChunk,
   StoredMessage,
+  StoredUiPart,
 } from '@/lib/types';
 import { query, execute } from './pg';
 
@@ -21,6 +22,7 @@ const MESSAGE_SELECT = `
   role,
   content,
   retrieved_chunks AS "retrievedChunks",
+  ui_parts AS "uiParts",
   created_at AS "createdAt"
 `;
 
@@ -131,27 +133,29 @@ export async function appendMessage(
   content: string,
   retrievedChunks?: RetrievedChunk[],
   id?: string,
+  uiParts?: StoredUiPart[],
 ): Promise<StoredMessage> {
   const chunks =
     retrievedChunks && retrievedChunks.length > 0
       ? JSON.stringify(retrievedChunks)
       : null;
+  const parts = uiParts && uiParts.length > 0 ? JSON.stringify(uiParts) : null;
 
   if (id) {
     const rows = await query<StoredMessage>(
-      `INSERT INTO messages (id, conversation_id, role, content, retrieved_chunks)
-       VALUES ($1::uuid, $2::uuid, $3, $4, $5::jsonb)
+      `INSERT INTO messages (id, conversation_id, role, content, retrieved_chunks, ui_parts)
+       VALUES ($1::uuid, $2::uuid, $3, $4, $5::jsonb, $6::jsonb)
        RETURNING ${MESSAGE_SELECT};`,
-      [id, conversationId, role, content, chunks]
+      [id, conversationId, role, content, chunks, parts]
     );
     return rows[0];
   }
 
   const rows = await query<StoredMessage>(
-    `INSERT INTO messages (conversation_id, role, content, retrieved_chunks)
-     VALUES ($1::uuid, $2, $3, $4::jsonb)
+    `INSERT INTO messages (conversation_id, role, content, retrieved_chunks, ui_parts)
+     VALUES ($1::uuid, $2, $3, $4::jsonb, $5::jsonb)
      RETURNING ${MESSAGE_SELECT};`,
-    [conversationId, role, content, chunks]
+    [conversationId, role, content, chunks, parts]
   );
   return rows[0];
 }

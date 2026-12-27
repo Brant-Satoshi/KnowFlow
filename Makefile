@@ -64,8 +64,12 @@ migrate:
 	docker exec -i $(CONTAINER) \
 		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/017_add_eval_hit_at_k.sql
-		psql -U $(USER) -d $(DB) \
+	docker exec -i $(CONTAINER) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
 		< db/migrations/019_add_public_knowledge_bases.sql
+	docker exec -i $(CONTAINER) \
+		psql -U $(USER) -d $(DB) -v ON_ERROR_STOP=1 \
+		< db/migrations/020_add_message_ui_parts.sql
 
 # Apply all migrations to DATABASE_URL (Supabase / any remote Postgres) via the
 # local psql client instead of `docker exec`. There is no applied-version table:
@@ -90,6 +94,7 @@ migrate-supabase:
 	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f db/migrations/015_add_eval_dataset_revision.sql
 	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f db/migrations/017_add_eval_hit_at_k.sql
 	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f db/migrations/019_add_public_knowledge_bases.sql
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f db/migrations/020_add_message_ui_parts.sql
 
 seed:
 	pnpm seed:demo

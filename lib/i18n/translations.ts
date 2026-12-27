@@ -303,6 +303,7 @@ export const translations = {
       filterTitlePlaceholder: "Match document or section title",
       filterClear: "Clear filters",
       modelDescriptions: {
+        'kimi-k3.1-pro': 'Direct via Moonshot AI',
         'openrouter/free': 'OpenRouter routes to a best-fit model per request',
         'anthropic/claude-haiku-4-5': 'Fast, low cost',
         'anthropic/claude-sonnet-4-6': 'Highest quality',
@@ -340,6 +341,11 @@ export const translations = {
       },
       noCitationWarning:
         "This answer cites no sources, so it may not be grounded in your documents. Verify before relying on it.",
+      comparison: {
+        generating: "Building comparison table…",
+        failed: "The comparison table could not be shown.",
+        aspect: "Aspect",
+      },
       connection: {
         reconnecting: "Connection lost. Reconnecting… (attempt {attempt} of {max})",
         disconnected: "Disconnected. The answer may still be generating.",
@@ -906,6 +912,7 @@ export const translations = {
       filterTitlePlaceholder: "匹配文档或章节标题",
       filterClear: "清除过滤",
       modelDescriptions: {
+        'kimi-k3.1-pro': '月之暗面',
         'openrouter/free': 'OpenRouter 根据每次请求路由到最合适的模型',
         'anthropic/claude-haiku-4-5': '快速、低成本',
         'anthropic/claude-sonnet-4-6': '最高质量',
@@ -942,6 +949,11 @@ export const translations = {
         llm_error: "生成回答时出错，请重试。",
       },
       noCitationWarning: "该回答未标注引用来源，可能未完全基于你的文档，请谨慎参考。",
+      comparison: {
+        generating: "正在生成对比表…",
+        failed: "对比表无法显示。",
+        aspect: "对比项",
+      },
       connection: {
         reconnecting: "连接已断开，正在重新连接…（第 {attempt}/{max} 次）",
         disconnected: "连接已断开，回答可能仍在生成。",

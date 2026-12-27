@@ -69,6 +69,7 @@ export function ChatMessages({
             key={message.id}
             messageId={message.id}
             text={text}
+            parts={message.parts}
             isStreaming={isStreamingMessage}
             citations={citationsMap.get(message.id) ?? NO_CHUNKS}
             retrievedChunks={retrievedChunksMap.get(message.id) ?? NO_CHUNKS}

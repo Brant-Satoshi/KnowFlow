@@ -57,7 +57,7 @@ https://github.com/user-attachments/assets/cc1b0de6-60f3-4ed1-a3da-a63f55f33c7b
   </tr>
 </table>
 
-Stack: Next.js 16 (React 19) · PostgreSQL + pgvector (Supabase-hosted) · OpenRouter (chat + embeddings + Cohere rerank) · Supabase Storage (file blobs) · Tailwind v4 + Radix UI.
+Stack: Next.js 16 (React 19) · PostgreSQL + pgvector (Supabase-hosted) · OpenRouter (chat + embeddings + Cohere rerank) · Moonshot AI (Kimi chat) · Supabase Storage (file blobs) · Tailwind v4 + Radix UI.
 
 <div align="right">
 
@@ -140,13 +140,15 @@ Verify with `services/api/.venv/bin/python -m pytest services/api/test_mcp_serve
 | Var | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string (must have `pgvector` installed) |
-| `OPENROUTER_API_KEY` | Single key for chat, embeddings, and rerank — all three go through OpenRouter |
+| `OPENROUTER_API_KEY` | OpenRouter key for embeddings, reranking, and OpenRouter chat models |
 | `OPENROUTER_BASE_URL` | Defaults to `https://openrouter.ai/api/v1` |
 | `OPENROUTER_CHAT_MODEL` | Default chat model when the per-conversation UI picker is unset; otherwise the catalog default (`lib/llm/catalog.ts`) applies |
 | `OPENROUTER_EMBEDDING_MODEL` | Defaults to `text-embedding-3-small` |
 | `OPENROUTER_EMBEDDING_DIMENSIONS` | Defaults to `1536` for `text-embedding-3*` models |
 | `OPENROUTER_RERANK_MODEL` | Defaults to `cohere/rerank-v3.5` |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase Storage for uploaded file blobs |
+
+To enable Kimi, set `KIMI_API_KEY` in `.env.local` and select **Kimi K3.1 Pro** in the chat model picker. Replies and conversation titles use Moonshot AI directly. Knowledge-base search still uses OpenRouter for query embeddings and reranking. `KIMI_BASE_URL` defaults to `https://api.moonshot.cn/v1`. Use `https://api.moonshot.ai/v1` for a key issued by the international platform.
 
 Optional:
 - `RERANK_ENABLED=false` — disable the rerank step

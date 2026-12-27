@@ -11,7 +11,7 @@ type ChatT = ReturnType<typeof useLanguage>["t"]
 
 export const CitationContext = createContext<Map<number, RetrievedChunk> | null>(null)
 
-// Keep this regex in sync with parseUsedIndices in lib/hooks/use-chat-stream.ts:115.
+// Keep this regex in sync with CITATION in lib/chat/citations.ts.
 const CITATION_PATTERN = /(?<!\w)\[(\d+)\]/g
 
 const SUPER_DIGITS = ["⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"]

@@ -1,7 +1,7 @@
 'use client';
 
 import Image from 'next/image';
-import { CHAT_MODELS, getChatModel } from '@/lib/llm/catalog';
+import { CHAT_MODELS, KIMI_CHAT_MODEL_ID, getChatModel } from '@/lib/llm/catalog';
 import type { TranslationKeys } from '@/lib/i18n/translations';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -20,6 +20,7 @@ interface ModelPickerProps {
 }
 
 const modelLogos: Record<string, string> = {
+  [KIMI_CHAT_MODEL_ID]: 'https://models.dev/logos/moonshotai.svg',
   'openrouter/free': 'https://models.dev/logos/openrouter.svg',
   'anthropic/claude-haiku-4-5': 'https://models.dev/logos/anthropic.svg',
   'deepseek/deepseek-chat-v3.1': 'https://models.dev/logos/deepseek.svg',
@@ -37,7 +38,7 @@ function ModelLogo({ modelId }: { modelId: string }) {
         aria-hidden="true"
         width={14}
         height={14}
-        className="h-3.5 w-3.5 object-contain"
+        className="size-3.5 object-contain"
       />
     </span>
   );
