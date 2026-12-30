@@ -6,13 +6,13 @@ import { DefaultChatTransport } from "ai"
 import { httpClient } from "@/lib/http/client"
 import {
   INITIAL_CONNECTION,
-  isNetworkError,
   reduceConnection,
   type ConnectionEvent,
   type ConnectionState,
 } from "@/lib/llm/reconnect-policy"
 import { RUN_ID_HEADER } from "@/lib/llm/ui-stream-response"
 import { holdTrailingSegment } from "@/lib/chat/answer-components"
+import { resolveFinish, type RunResponse } from "@/lib/chat/finish-outcome"
 import {
   addStep,
   completeProgress,
@@ -94,10 +94,8 @@ export function useChatStream({
   // What the transport learned about the current request (see `fetch` below).
   const requestAbortRef = useRef<AbortController | null>(null)
   const runIdRef = useRef<string | null>(null)
-  const runStartedRef = useRef(false)
-  const noActiveRunRef = useRef(false)
-  const conflictRef = useRef(false)
-  // Survives onFinish (which clears conflictRef) so sendMessage can report it.
+  const responseRef = useRef<RunResponse>("pending")
+  // Survives onFinish (which clears responseRef) so sendMessage can report it.
   const lastSendConflictedRef = useRef(false)
   const pendingStopRef = useRef(false)
   // Why the current resume was started: an in-page reconnect, or the check made
@@ -141,18 +139,15 @@ export function useChatStream({
             else outer.addEventListener("abort", () => controller.abort(outer.reason), { once: true })
           }
           requestAbortRef.current = controller
-          runStartedRef.current = false
-          noActiveRunRef.current = false
-          conflictRef.current = false
+          responseRef.current = "pending"
           const isReconnect = (init?.method ?? "GET").toUpperCase() === "GET"
 
           const res = await fetch(input, { ...init, signal: controller.signal })
 
           if (isReconnect && (res.ok || res.status === 204)) dispatchConnection({ type: "attempt_connected" })
-          if (res.status === 204) noActiveRunRef.current = true
-          if (res.status === 409) conflictRef.current = true
+          if (res.status === 409) responseRef.current = "conflict"
           if (res.ok) {
-            runStartedRef.current = true
+            responseRef.current = res.status === 204 ? "no_active_run" : "started"
             runIdRef.current = res.headers.get(RUN_ID_HEADER)
             // Stop was pressed before the run id was known: stop it now.
             const conversationId = requestContextRef.current.conversationId
@@ -222,57 +217,54 @@ export function useChatStream({
     },
     onFinish: ({ message, isAbort, isError, finishReason }) => {
       const at = Date.now()
-      if (noActiveRunRef.current) {
-        // Reconnect found no active run: it ended, and its answer is stored.
-        noActiveRunRef.current = false
-        if (resumeKindRef.current === "in-page") reloadRef.current()
-        return
-      }
-      if (conflictRef.current) {
-        // 409: this conversation already has an active run (another tab, or one
-        // we lost track of). Show the stored conversation and follow that run.
-        conflictRef.current = false
-        lastSendConflictedRef.current = true
-        lastErrorRef.current = null
-        reloadRef.current()
-        return
-      }
-      if (!isAbort && !isError && !finishReason && runStartedRef.current) {
-        // The stream closed before the server's `finish` (which always carries a
-        // finishReason): the connection was cut, not the run. Browsers don't
-        // always surface that as an error.
-        dispatchConnection({
-          type: "stream_error",
-          error: new TypeError("The stream closed before the run finished"),
-        })
-        return
-      }
-      if (isAbort) {
-        updateProgress(message.id, (prev) => stopProgress(prev, at))
-        return
-      }
-      if (isError) {
-        const error = lastErrorRef.current
-        lastErrorRef.current = null
-        const current = connectionRef.current
-        const attemptInFlight = current.status === "reconnecting" && current.inFlight
-        if (isNetworkError(error) && (runStartedRef.current || attemptInFlight)) {
-          // The connection dropped, not the run: keep what is shown and reconnect.
-          dispatchConnection({ type: "stream_error", error })
+      const current = connectionRef.current
+      const reconnecting = current.status === "reconnecting" && current.inFlight
+      const outcome = resolveFinish({
+        response: responseRef.current,
+        isAbort,
+        isError,
+        finishReason,
+        error: lastErrorRef.current,
+        reconnecting,
+      })
+      lastErrorRef.current = null
+
+      switch (outcome.type) {
+        case "no_active_run":
+          responseRef.current = "pending"
+          // On load, the stored conversation is already on screen.
+          if (resumeKindRef.current === "in-page") reloadRef.current()
           return
-        }
-        if (attemptInFlight) dispatchConnection({ type: "stream_error", error })
-        updateProgress(message.id, (prev) => failProgress(prev, error, at))
-        // Failed before the server's `start` (e.g. an HTTP error): there is no
-        // assistant message yet, so add one to carry the error and a retry.
-        setMessages((prev) =>
-          prev.some((m) => m.id === message.id)
-            ? prev
-            : [...prev, { id: message.id, role: "assistant", parts: [] }]
-        )
-        return
+        case "conflict":
+          responseRef.current = "pending"
+          lastSendConflictedRef.current = true
+          // Show the stored conversation and follow the run it already has.
+          reloadRef.current()
+          return
+        case "cut_off":
+        case "network_error":
+          // The connection dropped, not the run: keep what is shown and reconnect.
+          dispatchConnection({ type: "stream_error", error: outcome.error })
+          return
+        case "stopped":
+          updateProgress(message.id, (prev) => stopProgress(prev, at))
+          return
+        case "failed":
+          // The reconnect itself worked; the run is what failed.
+          if (reconnecting) dispatchConnection({ type: "stream_error", error: outcome.error })
+          updateProgress(message.id, (prev) => failProgress(prev, outcome.error, at))
+          // Failed before the server's `start` (e.g. an HTTP error): there is no
+          // assistant message yet, so add one to carry the error and a retry.
+          setMessages((prev) =>
+            prev.some((m) => m.id === message.id)
+              ? prev
+              : [...prev, { id: message.id, role: "assistant", parts: [] }]
+          )
+          return
+        case "done":
+          updateProgress(message.id, (prev) => completeProgress(prev, at))
+          return
       }
-      updateProgress(message.id, (prev) => completeProgress(prev, at))
     },
   })
 
@@ -460,7 +452,7 @@ export function useChatStream({
   const handleStop = useCallback(() => {
     if (!isLoading) return
     const id = requestContextRef.current.conversationId
-    if (isStreaming && !runStartedRef.current) {
+    if (isStreaming && (responseRef.current === "pending" || responseRef.current === "conflict")) {
       // The run id isn't known until the response headers arrive; the transport
       // sends the stop then.
       pendingStopRef.current = true
