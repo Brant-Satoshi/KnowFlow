@@ -8,6 +8,7 @@ import remarkGfm from "remark-gfm"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { baseMarkdownComponents } from "@/components/markdown/base-components"
 import { useLanguage } from "@/lib/i18n/LanguageContext"
+import { markSourceRange, reconstructDocument } from "@/lib/chat/preview-markdown"
 import { httpClient } from "@/lib/http/client"
 import type { Chunk } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -17,33 +18,8 @@ function isMarkdownFile(fileName: string | null): boolean {
   return /\.(md|markdown)$/i.test(fileName)
 }
 
-/**
- * Rebuild the original document text from its chunks. Chunks arrive ordered by
- * `idx` and overlap by ~50 chars, so naive concatenation would duplicate text at
- * every seam. We use the absolute `meta.start`/`meta.end` offsets to drop the
- * overlapping prefix of each chunk. Falls back to plain joining when offsets are
- * unavailable (older rows). Only used for markdown rendering, where broken
- * mid-element splits would otherwise render incorrectly.
- */
-function reconstructText(chunks: Chunk[]): string {
-  const hasOffsets = chunks.every(
-    (c) => typeof c.meta?.start === "number" && typeof c.meta?.end === "number",
-  )
-  if (!hasOffsets) return chunks.map((c) => c.text).join("\n")
-
-  let cursor = -1
-  let out = ""
-  for (const c of chunks) {
-    const start = c.meta.start as number
-    const end = c.meta.end as number
-    if (end <= cursor) continue // fully inside already-emitted range
-    if (cursor >= 0 && start > cursor) out += "\n" // seam with no overlap
-    const skip = cursor > start ? cursor - start : 0
-    out += skip > 0 ? c.text.slice(skip) : c.text
-    cursor = end
-  }
-  return out
-}
+const HIGHLIGHT_CLASS =
+  "box-decoration-clone rounded-[3px] bg-primary/15 px-0.5 text-foreground ring-1 ring-primary/30 scroll-mt-6"
 
 const markdownComponents: Components = {
   ...baseMarkdownComponents,
@@ -122,9 +98,21 @@ export function FilePreviewSheet({
   )
 
   const asMarkdown = isMarkdownFile(fileName)
-  const markdownText = useMemo(
-    () => (asMarkdown && chunks.length > 0 ? reconstructText(chunks) : ""),
+  const markdownDoc = useMemo(
+    () => (asMarkdown && chunks.length > 0 ? reconstructDocument(chunks) : null),
     [asMarkdown, chunks],
+  )
+  const citedRange = chunkId ? markdownDoc?.ranges.get(chunkId) : undefined
+  const components = useMemo<Components>(
+    () => ({
+      ...markdownComponents,
+      mark: ({ node, children }) => (
+        <mark ref={node?.properties.dataFirst === "" ? setTargetEl : undefined} className={HIGHLIGHT_CLASS}>
+          {children}
+        </mark>
+      ),
+    }),
+    [],
   )
 
   useEffect(() => {
@@ -168,10 +156,14 @@ export function FilePreviewSheet({
             </div>
           )}
 
-          {status === "ready" && chunks.length > 0 && asMarkdown && (
+          {status === "ready" && markdownDoc && (
             <article className="wrap-break-word text-sm text-foreground">
-              <ReactMarkdown components={markdownComponents} remarkPlugins={[remarkGfm]}>
-                {markdownText}
+              <ReactMarkdown
+                components={components}
+                remarkPlugins={[remarkGfm]}
+                rehypePlugins={citedRange ? [[markSourceRange, citedRange]] : undefined}
+              >
+                {markdownDoc.text}
               </ReactMarkdown>
             </article>
           )}
@@ -185,7 +177,7 @@ export function FilePreviewSheet({
                     <mark
                       key={chunk.id}
                       ref={setTargetEl}
-                      className="box-decoration-clone rounded-[3px] bg-primary/15 px-0.5 text-foreground ring-1 ring-primary/30 scroll-mt-6"
+                      className={HIGHLIGHT_CLASS}
                     >
                       {chunk.text}
                     </mark>
