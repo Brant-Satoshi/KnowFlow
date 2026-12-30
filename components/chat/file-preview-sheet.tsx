@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { AlertCircle, Loader2 } from "lucide-react"
 import type { Components } from "react-markdown"
 import ReactMarkdown from "react-markdown"
@@ -82,7 +82,9 @@ export function FilePreviewSheet({
 }: FilePreviewSheetProps) {
   const { t } = useLanguage()
   const [result, setResult] = useState<FetchResult | null>(null)
-  const targetRef = useRef<HTMLElement | null>(null)
+  // State, not a ref: when the chunks are already loaded, the sheet's portal mounts
+  // the target after this component's effects ran, so mounting must re-run the scroll.
+  const [targetEl, setTargetEl] = useState<HTMLElement | null>(null)
 
   useEffect(() => {
     if (!open || !fileId) return
@@ -126,14 +128,12 @@ export function FilePreviewSheet({
   )
 
   useEffect(() => {
-    if (status !== "ready" || !chunkId) return
-    const el = targetRef.current
-    if (!el) return
+    if (!targetEl) return
     const id = requestAnimationFrame(() => {
-      el.scrollIntoView({ behavior: "smooth", block: "center" })
+      targetEl.scrollIntoView({ behavior: "smooth", block: "center" })
     })
     return () => cancelAnimationFrame(id)
-  }, [status, chunkId, chunks])
+  }, [targetEl])
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -184,7 +184,7 @@ export function FilePreviewSheet({
                   return (
                     <mark
                       key={chunk.id}
-                      ref={targetRef}
+                      ref={setTargetEl}
                       className="box-decoration-clone rounded-[3px] bg-primary/15 px-0.5 text-foreground ring-1 ring-primary/30 scroll-mt-6"
                     >
                       {chunk.text}
