@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
-import { DefaultChatTransport } from "ai"
 import { httpClient } from "@/lib/http/client"
 import {
   INITIAL_CONNECTION,
@@ -10,8 +9,8 @@ import {
   type ConnectionEvent,
   type ConnectionState,
 } from "@/lib/llm/reconnect-policy"
-import { RUN_ID_HEADER } from "@/lib/llm/ui-stream-response"
 import { holdTrailingSegment } from "@/lib/chat/answer-components"
+import { createChatTransport } from "@/lib/chat/chat-transport"
 import { resolveFinish, type RunResponse } from "@/lib/chat/finish-outcome"
 import {
   addStep,
@@ -24,7 +23,6 @@ import {
 } from "@/lib/chat/progress"
 import {
   getMessageSources,
-  getMessageText,
   hasCaughtUp,
   hydrateFromStored,
   withResumeSnapshot,
@@ -91,7 +89,7 @@ export function useChatStream({
   // its start. Shown in its place until the replay catches up, so the text
   // doesn't vanish and reappear.
   const [resumeSnapshot, setResumeSnapshot] = useState<ChatUIMessage | null>(null)
-  // What the transport learned about the current request (see `fetch` below).
+  // What the transport learned about the current request (see `onResponse` below).
   const requestAbortRef = useRef<AbortController | null>(null)
   const runIdRef = useRef<string | null>(null)
   const responseRef = useRef<RunResponse>("pending")
@@ -126,64 +124,24 @@ export function useChatStream({
 
   const transport = useMemo(
     () =>
-      new DefaultChatTransport<ChatUIMessage>({
-        api: "/api/chat/stream",
-        // Every request goes through here so the hook can (1) abort a reconnect
-        // GET, which useChat's stop() can't, (2) read the run id before the first
-        // chunk, and (3) tell a 409 or a 204 apart from a failure.
-        fetch: async (input, init) => {
-          const controller = new AbortController()
-          const outer = init?.signal
-          if (outer) {
-            if (outer.aborted) controller.abort(outer.reason)
-            else outer.addEventListener("abort", () => controller.abort(outer.reason), { once: true })
-          }
+      createChatTransport({
+        getContext: () => requestContextRef.current,
+        onRequest: (controller) => {
           requestAbortRef.current = controller
           responseRef.current = "pending"
-          const isReconnect = (init?.method ?? "GET").toUpperCase() === "GET"
-
-          const res = await fetch(input, { ...init, signal: controller.signal })
-
-          if (isReconnect && (res.ok || res.status === 204)) dispatchConnection({ type: "attempt_connected" })
-          if (res.status === 409) responseRef.current = "conflict"
-          if (res.ok) {
-            responseRef.current = res.status === 204 ? "no_active_run" : "started"
-            runIdRef.current = res.headers.get(RUN_ID_HEADER)
-            // Stop was pressed before the run id was known: stop it now.
-            const conversationId = requestContextRef.current.conversationId
-            if (pendingStopRef.current && conversationId && runIdRef.current) {
-              pendingStopRef.current = false
-              requestStop(conversationId, runIdRef.current)
-              controller.abort()
-            }
-          }
-          return res
         },
-        // The server reads history from the DB: send only the turn being asked.
-        prepareSendMessagesRequest: ({ messages, trigger, body }) => {
-          const ctx = requestContextRef.current
-          const last = messages[messages.length - 1]
-          const filter = ctx.retrievalFilter
-          const hasFilter =
-            !!filter && !!(filter.fileIds?.length || filter.fileTypes?.length || filter.titleQuery)
-          return {
-            body: {
-              conversationId:
-                (body as { conversationId?: string } | undefined)?.conversationId ?? ctx.conversationId,
-              message: last ? getMessageText(last) : "",
-              userMessageId: last?.id,
-              trigger,
-              ...(ctx.knowledgeBaseId ? { knowledgeBaseId: ctx.knowledgeBaseId } : {}),
-              ...(ctx.selectedModel ? { model: ctx.selectedModel } : {}),
-              ...(hasFilter ? { filter } : {}),
-            },
+        onResponse: ({ response, runId, isReconnect, abort }) => {
+          responseRef.current = response
+          if (response !== "started" && response !== "no_active_run") return
+          runIdRef.current = runId
+          if (isReconnect) dispatchConnection({ type: "attempt_connected" })
+          // Stop was pressed before the run id was known: stop it now.
+          const conversationId = requestContextRef.current.conversationId
+          if (pendingStopRef.current && conversationId && runId) {
+            pendingStopRef.current = false
+            requestStop(conversationId, runId)
+            abort()
           }
-        },
-        prepareReconnectToStreamRequest: ({ body }) => {
-          const conversationId =
-            (body as { conversationId?: string } | undefined)?.conversationId ??
-            requestContextRef.current.conversationId
-          return { api: `/api/chat/stream/${conversationId}` }
         },
       }),
     [requestStop]
