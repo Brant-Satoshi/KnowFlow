@@ -1,117 +1,19 @@
-import {
-  appendMessage,
-  DEFAULT_CONVERSATION_TITLE,
-  listRecentMessages,
-  touchConversation,
-  truncateAfterUserMessage,
-  updateConversationModel,
-  updateConversationTitle,
-} from '@/lib/db/conversations';
+import { updateConversationModel } from '@/lib/db/conversations';
 import { KIMI_CHAT_MODEL_ID, isKnownChatModel } from '@/lib/llm/catalog';
-import {
-  buildPrompt,
-  generateConversationTitle,
-  streamLlmAnswer,
-  type ChatHistoryMessage,
-  type SseSend,
-} from '@/lib/llm/chat';
 import { classifyChatError } from '@/lib/llm/errors';
-import { emitRefusal } from '@/lib/llm/refusal';
-import { buildStoredAnswer } from '@/lib/chat/stored-answer';
-import { createDisplayTools } from '@/lib/llm/tools/show-comparison';
-import { resolveChatProvider, resolveRerankProvider } from '@/lib/models';
-import { assessRetrieval } from '@/lib/rag/refusal-gate';
-import { recallChunks, RETRIEVAL, selectFinalChunks } from '@/lib/rag/retrieve';
+import { answerQuestion } from '@/lib/chat/answer-question';
+import { prepareNewTurn, prepareRegeneratedTurn, type PreparedTurn } from '@/lib/chat/prepare-turn';
+import { createTitleTask } from '@/lib/chat/title-task';
+import { createUiMessageSend } from '@/lib/chat/ui-message-send';
+import { resolveChatProvider } from '@/lib/models';
 import { NextRequest } from 'next/server';
 import type { UIMessageChunk } from 'ai';
 import { error } from '@/lib/api/response';
 import { getChatRunRegistry } from '@/lib/llm/run-registry';
 import { uiMessageStreamResponse } from '@/lib/llm/ui-stream-response';
 import { isValidUuid, parseRetrievalFilter } from '@/lib/validation';
-import type { RetrievedChunk } from '@/lib/types';
 import { requireUser } from '@/lib/auth/current-user';
 import { isNotFoundOrForbiddenError, requireConversationAccess } from '@/lib/authz/access';
-
-const MAX_HISTORY_MESSAGES = 8;
-
-// The text part id of a canned refusal. LLM answers get their part ids from the
-// AI SDK (ADR-017).
-const TEXT_PART_ID = 'text-1';
-
-// How long the stream waits after the answer finishes for the async title task
-// to flush its `title` event before closing. If the title is still pending
-// when this expires, it can be saved later without writing a late event.
-const TITLE_DRAIN_TIMEOUT_MS = 5_000;
-
-/** Resolve when `p` settles or `ms` elapses, whichever comes first; no leaked timer. */
-function settleOrTimeout(p: Promise<unknown>, ms: number): Promise<void> {
-  return new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    p.finally(() => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
-}
-
-/**
- * Translate the pipeline's `send(event, data)` calls into UI Message Stream
- * chunks (ADR-014). `emitRefusal` and the pipeline's `done` / `error` keep the
- * `send` contract; this and the AI SDK's own `toUIMessageStream` (the answer's
- * parts, ADR-017) are the only places that know the wire format.
- */
-function createUiMessageSend(write: (chunk: UIMessageChunk) => void, messageId: string) {
-  let textStarted = false;
-  let done = false;
-  const send: SseSend = (event, data) => {
-    const payload = (data ?? {}) as Record<string, unknown>;
-    switch (event) {
-      case 'meta': {
-        if (typeof payload.refusal === 'string') {
-          write({ type: 'message-metadata', messageMetadata: { refusal: payload.refusal } });
-        }
-        if (Array.isArray(payload.retrievedChunks) && payload.retrievedChunks.length > 0) {
-          write({ type: 'data-citations', data: payload.retrievedChunks });
-        }
-        return;
-      }
-      case 'progress': {
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { requestId: _requestId, ...progress } = payload;
-        write({ type: 'data-progress', data: { ...progress, messageId }, transient: true });
-        return;
-      }
-      case 'token': {
-        if (typeof payload.delta !== 'string' || payload.delta.length === 0) return;
-        if (!textStarted) {
-          textStarted = true;
-          write({ type: 'text-start', id: TEXT_PART_ID });
-        }
-        write({ type: 'text-delta', id: TEXT_PART_ID, delta: payload.delta });
-        return;
-      }
-      case 'done': {
-        if (textStarted) write({ type: 'text-end', id: TEXT_PART_ID });
-        done = true;
-        return;
-      }
-      case 'error': {
-        // Only the code reaches the client; the raw message stays in the log.
-        write({ type: 'error', errorText: typeof payload.code === 'string' ? payload.code : 'llm_error' });
-        return;
-      }
-      case 'title': {
-        write({
-          type: 'data-title',
-          data: { conversationId: payload.conversationId, title: payload.title },
-          transient: true,
-        });
-        return;
-      }
-    }
-  };
-  return { send, isDone: () => done };
-}
 
 function getStringField(body: unknown, key: string): string | undefined {
   if (typeof body !== 'object' || body === null || !(key in body)) return undefined;
@@ -145,7 +47,7 @@ export async function POST(request: NextRequest) {
   const userMessageId =
     clientUserMessageId && isValidUuid(clientUserMessageId) ? clientUserMessageId : undefined;
 
-  let message = getStringField(body, 'message');
+  const message = getStringField(body, 'message');
   if (!message || !message.trim()) {
     return Response.json(
       { requestId, ok: false, error: 'Message is required' },
@@ -245,38 +147,24 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  // History always comes from the DB, never from the request body.
-  let history: ChatHistoryMessage[];
+  let turn: PreparedTurn | null;
   try {
-    if (trigger === 'regenerate-message') {
-      // Keep the user message being re-answered; drop its answer and every later
-      // turn. One request, so there is no window where the turn is half-deleted.
-      const anchor = userMessageId
-        ? await truncateAfterUserMessage(conversationId, userMessageId)
-        : null;
-      if (!anchor) {
-        run.end();
-        return Response.json(
-          { requestId, ok: false, error: 'Message to regenerate not found' },
-          { status: 400 },
-        );
-      }
-      message = anchor.content;
-      const recent = await listRecentMessages(conversationId, MAX_HISTORY_MESSAGES + 1);
-      history = recent
-        .filter((m) => m.id !== anchor.id)
-        .slice(-MAX_HISTORY_MESSAGES)
-        .map((m) => ({ role: m.role, content: m.content }));
-    } else {
-      // Fetch history BEFORE persisting the new user message so we send only prior turns.
-      const recentMessages = await listRecentMessages(conversationId, MAX_HISTORY_MESSAGES);
-      history = recentMessages.map((m) => ({ role: m.role, content: m.content }));
-      await appendMessage(conversationId, 'user', message, undefined, userMessageId);
-    }
+    turn =
+      trigger === 'regenerate-message'
+        ? await prepareRegeneratedTurn(conversationId, userMessageId)
+        : await prepareNewTurn(conversationId, message, userMessageId);
   } catch (e) {
     run.end();
     throw e;
   }
+  if (!turn) {
+    run.end();
+    return Response.json(
+      { requestId, ok: false, error: 'Message to regenerate not found' },
+      { status: 400 },
+    );
+  }
+  const { question, history } = turn;
 
   // The run belongs to the registry, not to this request: it uses the run's own
   // signal (aborted only by an explicit stop), and a client disconnect cancels
@@ -294,137 +182,29 @@ export async function POST(request: NextRequest) {
       messageMetadata: { requestId, conversationId, model: modelId ?? null },
     });
 
-    const needsTitle = conversation.title === DEFAULT_CONVERSATION_TITLE;
-    // Moonshot accounts can have a concurrency limit of one request per model.
-    const deferTitle = modelId === KIMI_CHAT_MODEL_ID;
-    const writeTitle = async () => {
-      try {
-        const title = await generateConversationTitle(message, { signal: run.signal, modelId });
-        if (!title) return;
-        const updated = await updateConversationTitle(conversationId, title);
-        if (updated && streamOpen) {
-          send('title', { requestId, conversationId, title: updated.title });
-        }
-      } catch (err) {
-        console.error(`[${requestId}] title generation failed:`, err);
-      }
-    };
-    let titleTask = needsTitle && !deferTitle ? writeTitle() : undefined;
+    const titleTask = createTitleTask({
+      requestId,
+      conversationId,
+      currentTitle: conversation.title,
+      question,
+      modelId,
+      signal: run.signal,
+      onTitle: (title) => send('title', { requestId, conversationId, title }),
+    });
+    titleTask.beforeAnswer();
 
     try {
-      send('progress', { requestId, stage: 'searching' });
-      const recalledChunks = await recallChunks(message, {
+      await answerQuestion({
+        requestId,
+        conversationId,
         knowledgeBaseId: conversation.knowledgeBaseId,
-        filter: retrievalFilter,
-        signal: run.signal,
-      });
-      send('progress', {
-        requestId,
-        stage: 'searched',
-        recalledCount: recalledChunks.length,
-      });
-
-      const rerankWillRun = recalledChunks.length > 1;
-      if (rerankWillRun) {
-        send('progress', { requestId, stage: 'reranking' });
-      }
-      const finalChunks = await selectFinalChunks(
-        message,
-        recalledChunks,
-        'auto',
-        run.signal,
-      );
-      send('progress', {
-        requestId,
-        stage: 'reranked',
-        finalCount: finalChunks.length,
-        rerankSkipped: !rerankWillRun,
-      });
-
-      const retrievedChunks: RetrievedChunk[] = finalChunks.map((c, i) => {
-        const meta = c.meta ?? {};
-        const rerankScore = meta._rerankScore;
-        const distance = meta._distance;
-        const keywordSim = meta._keywordSim;
-        let score: number | undefined;
-        let scoreType: RetrievedChunk['scoreType'];
-        if (typeof rerankScore === 'number') {
-          score = rerankScore;
-          scoreType = 'rerank';
-        } else if (typeof distance === 'number') {
-          score = Math.max(0, 1 - distance);
-          scoreType = 'vector';
-        } else if (typeof keywordSim === 'number') {
-          // Keyword-only chunk (no rerank, missed by the vector leg) — surfaced
-          // by the hybrid keyword leg, so show its trigram similarity.
-          score = keywordSim;
-          scoreType = 'keyword';
-        }
-        return {
-          index: i + 1,
-          chunkId: c.id,
-          fileId: c.fileId,
-          fileName: c.fileName ?? c.fileId,
-          page: meta.page,
-          quote: c.text.slice(0, 300),
-          score,
-          scoreType,
-        };
-      });
-
-      // Nothing worth answering from: say so, and never let the LLM improvise
-      // over an empty (or irrelevant) context. `meta.refusal` records which
-      // rule fired; `emitRefusal` streams the canned text as a normal turn, so
-      // the client needs no special case.
-      const refusal = assessRetrieval(message, finalChunks, {
-        minRerankScore: RETRIEVAL.minRerankScore,
-        rerankModel: resolveRerankProvider().model,
-      });
-      if (refusal) {
-        console.log(
-          `[${requestId}] refusal=${refusal} recalled=${recalledChunks.length} final=${finalChunks.length}`,
-        );
-        await emitRefusal(send, {
-          requestId,
-          question: message,
-          retrievedChunks,
-          reason: refusal,
-          onComplete: async (text) => {
-            await appendMessage(conversationId, 'assistant', text, retrievedChunks, requestId);
-            await touchConversation(conversationId);
-          },
-        });
-        return;
-      }
-
-      send('meta', { requestId, retrievedChunks });
-      send('progress', { requestId, stage: 'generating' });
-
-      const prompt = buildPrompt(message, finalChunks);
-      // The SDK writes the answer's own parts straight to the run; `send`
-      // carries the pipeline's `done` / `error`.
-      await streamLlmAnswer({ send, write }, prompt, run.signal, requestId, {
+        question,
         history,
+        filter: retrievalFilter,
         modelId,
-        // Citations in an Answer Component are checked against this turn's
-        // sources, the same numbering as the prose's [n].
-        tools: createDisplayTools(retrievedChunks.length),
-        // Stored when there is something to show: prose, or a finished
-        // component. `content` carries both as text for every other reader.
-        onComplete: async (_fullText, chunks) => {
-          const answer = buildStoredAnswer(chunks, retrievedChunks);
-          if (answer) {
-            await appendMessage(
-              conversationId,
-              'assistant',
-              answer.content,
-              answer.retrievedChunks,
-              requestId,
-              answer.uiParts,
-            );
-          }
-          await touchConversation(conversationId);
-        },
+        signal: run.signal,
+        send,
+        write,
       });
     } catch (e) {
       if (run.signal.aborted) {
@@ -444,16 +224,7 @@ export async function POST(request: NextRequest) {
         message: e instanceof Error ? e.message : 'Chat failed',
       });
     } finally {
-      if (needsTitle && deferTitle && isDone() && !run.signal.aborted) {
-        titleTask = writeTitle();
-      }
-      // Drain the async title task so its `data-title` part is written before
-      // `finish`. Without this, on a conversation's first turn the title is
-      // generated and persisted but never reaches the sidebar until reload.
-      // Bounded so a hung title-gen can never hold the stream open indefinitely.
-      if (titleTask) {
-        await settleOrTimeout(titleTask, TITLE_DRAIN_TIMEOUT_MS);
-      }
+      await titleTask.afterAnswer(isDone());
       // `finish` only after the turn was persisted (the pipeline's `done`),
       // so the client can't regenerate against a pending insert.
       // `finishReason` marks a complete stream: the client treats a stream that

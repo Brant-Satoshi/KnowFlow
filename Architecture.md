@@ -258,7 +258,7 @@ interface RetrievedChunk {
 
 ### 5.2 检索 → 重排 → 生成（核心 RAG 链）
 
-入口：`POST /api/chat/stream`（`app/api/chat/stream/route.ts`），SSE 响应。
+入口：`POST /api/chat/stream`（`app/api/chat/stream/route.ts`），SSE 响应；下面的步骤由 `lib/chat/answer-question.ts` 编排。
 
 ```
 1. embedText(query)                                         ← lib/rag/embeddings.ts
@@ -277,7 +277,7 @@ interface RetrievedChunk {
 7. onComplete → 落库 messages 行（含 retrievedChunks 快照）
 ```
 
-**流式协议**：AI SDK UI Message Stream（ADR-014），路由里一层适配把管线的 `send(event, data)` 翻译成下列块；客户端是 `lib/hooks/use-chat-stream.ts` 里的 `useChat`。
+**流式协议**：AI SDK UI Message Stream（ADR-014），`lib/chat/ui-message-send.ts` 把管线的 `send(event, data)` 翻译成下列块；客户端是 `lib/hooks/use-chat-stream.ts` 里的 `useChat`。
 
 | 块 | payload 关键字段 | 时机 |
 | --- | --- | --- |
@@ -458,7 +458,7 @@ run 与逐 case 结果持久化到 `eval_runs` / `eval_run_items`（含所用 fi
 
 * `topK=20` / `maxDistance=1.0` / rerank `topN=8` / final 5 —— 现在散在 `route.ts`，应抽到一个 `lib/rag/config.ts`。
 * `chunkSize` / `overlap` —— 在 `lib/rag/chunks.ts` 里。
-* `MAX_HISTORY_MESSAGES = 8`。
+* `MAX_HISTORY_MESSAGES = 8`（`lib/chat/prepare-turn.ts`）。
 
 ### 回归门禁
 
