@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
-import { DefaultChatTransport, type UIMessage } from "ai"
+import { DefaultChatTransport } from "ai"
 import { httpClient } from "@/lib/http/client"
-import { isChatErrorCode, type ChatErrorCode } from "@/lib/llm/errors"
 import {
   INITIAL_CONNECTION,
   isNetworkError,
@@ -13,9 +12,26 @@ import {
   type ConnectionState,
 } from "@/lib/llm/reconnect-policy"
 import { RUN_ID_HEADER } from "@/lib/llm/ui-stream-response"
-import { citedIndices } from "@/lib/chat/citations"
-import { componentCitationIndices, holdTrailingSegment } from "@/lib/chat/answer-components"
-import type { RefusalReason, RetrievalFilter, RetrievedChunk, StoredMessage } from "@/lib/types"
+import { holdTrailingSegment } from "@/lib/chat/answer-components"
+import {
+  addStep,
+  completeProgress,
+  failProgress,
+  startProgress,
+  stopProgress,
+  toProgressStep,
+  type AssistantProgress,
+} from "@/lib/chat/progress"
+import {
+  getMessageSources,
+  getMessageText,
+  hasCaughtUp,
+  hydrateFromStored,
+  withResumeSnapshot,
+  type ChatUIMessage,
+  type MessageSources,
+} from "@/lib/chat/ui-messages"
+import type { RetrievalFilter, RetrievedChunk, StoredMessage } from "@/lib/types"
 
 interface UseChatStreamParams {
   knowledgeBaseId?: string
@@ -33,136 +49,8 @@ export type SendResult = "sent" | "active_run_exists"
 
 export type { ConnectionState }
 
-export type ProgressStage =
-  | "understanding"
-  | "searching"
-  | "searched"
-  | "reranking"
-  | "reranked"
-  | "generating"
-  | "done"
-  | "error"
-  | "stopped"
-
-export type ActiveProgressStage =
-  | "understanding"
-  | "searching"
-  | "reranking"
-  | "generating"
-
-export interface ProgressStep {
-  stage: ProgressStage
-  at: number
-  meta?: { count?: number; skipped?: boolean }
-}
-
-export interface AssistantProgress {
-  startedAt: number
-  completedAt?: number
-  steps: ProgressStep[]
-  currentStage: ProgressStage
-  failedStage?: ActiveProgressStage
-  rerankSkipped?: boolean
-  /** Raw server/network text. Kept for debugging; the UI prefers `errorCode`. */
-  errorMessage?: string
-  /** What the UI actually renders, via t.errors[code]. */
-  errorCode?: ChatErrorCode
-}
-
-/** The UI Message Stream contract of /api/chat/stream (ADR-014). */
-type ChatMetadata = {
-  requestId?: string
-  conversationId?: string
-  model?: string | null
-  refusal?: RefusalReason
-}
-
-type ChatDataParts = {
-  progress: {
-    messageId: string
-    stage: string
-    recalledCount?: number
-    finalCount?: number
-    rerankSkipped?: boolean
-  }
-  citations: RetrievedChunk[]
-  title: { conversationId: string; title: string }
-}
-
-type ChatUIMessage = UIMessage<ChatMetadata, ChatDataParts>
-
-const NO_CHUNKS: RetrievedChunk[] = []
-
-function isProgressStage(stage: string): stage is ProgressStage {
-  return (
-    stage === "understanding" ||
-    stage === "searching" ||
-    stage === "searched" ||
-    stage === "reranking" ||
-    stage === "reranked" ||
-    stage === "generating" ||
-    stage === "done" ||
-    stage === "error" ||
-    stage === "stopped"
-  )
-}
-
-function getLastActiveStage(progress: AssistantProgress): ActiveProgressStage {
-  for (let i = progress.steps.length - 1; i >= 0; i--) {
-    const stage = progress.steps[i].stage
-    if (stage === "searched") return "searching"
-    if (stage === "reranked") return "reranking"
-    if (
-      stage === "understanding" ||
-      stage === "searching" ||
-      stage === "reranking" ||
-      stage === "generating"
-    ) {
-      return stage
-    }
-  }
-  return "understanding"
-}
-
-function getMessageText(message: UIMessage): string {
-  return message.parts
-    .filter((part): part is { type: "text"; text: string } => part.type === "text")
-    .map((part) => part.text)
-    .join("")
-}
-
-function getRetrievedChunks(message: ChatUIMessage): RetrievedChunk[] {
-  for (const part of message.parts) {
-    if (part.type === "data-citations") return part.data
-  }
-  return NO_CHUNKS
-}
-
 function isNearBottom(element: HTMLElement) {
   return element.scrollHeight - element.scrollTop - element.clientHeight < 100
-}
-
-/**
- * Rebuild stored rows into the shape the stream produces. An answer stored with
- * its UI parts (ADR-017) comes back exactly as streamed, components included;
- * an older row is rebuilt as text + `data-citations`.
- */
-function hydrateFromStored(stored: StoredMessage[]): ChatUIMessage[] {
-  return stored.map((m) => {
-    if (m.uiParts && m.uiParts.length > 0) {
-      return { id: m.id, role: m.role, parts: m.uiParts as ChatUIMessage["parts"] }
-    }
-    const parts: ChatUIMessage["parts"] = [{ type: "text", text: m.content }]
-    if (m.role === "assistant" && m.retrievedChunks && m.retrievedChunks.length > 0) {
-      parts.push({ type: "data-citations", data: m.retrievedChunks })
-    }
-    return { id: m.id, role: m.role, parts }
-  })
-}
-
-interface DerivedSources {
-  retrievedChunks: RetrievedChunk[]
-  citations: RetrievedChunk[]
 }
 
 export function useChatStream({
@@ -222,13 +110,8 @@ export function useChatStream({
   const updateProgress = useCallback(
     (assistantId: string, mutator: (prev: AssistantProgress) => AssistantProgress) => {
       setProgressMap((prev) => {
-        const startedAt = submittedAtRef.current
         const fresh = freshProgressIdsRef.current.delete(assistantId)
-        const current = (!fresh && prev.get(assistantId)) || {
-          startedAt,
-          steps: [{ stage: "understanding", at: startedAt }],
-          currentStage: "understanding",
-        }
+        const current = (!fresh && prev.get(assistantId)) || startProgress(submittedAtRef.current)
         const next = new Map(prev)
         next.set(assistantId, mutator(current))
         return next
@@ -326,23 +209,8 @@ export function useChatStream({
     experimental_throttle: 50,
     onData: (part) => {
       if (part.type === "data-progress") {
-        const { messageId, stage } = part.data
-        if (!isProgressStage(stage)) return
-        const meta: ProgressStep["meta"] = {}
-        if (typeof part.data.recalledCount === "number") meta.count = part.data.recalledCount
-        if (typeof part.data.finalCount === "number") meta.count = part.data.finalCount
-        if (part.data.rerankSkipped === true) meta.skipped = true
-        const step: ProgressStep = {
-          stage,
-          at: Date.now(),
-          meta: Object.keys(meta).length > 0 ? meta : undefined,
-        }
-        updateProgress(messageId, (prev) => ({
-          ...prev,
-          steps: [...prev.steps, step],
-          currentStage: stage,
-          rerankSkipped: stage === "reranked" && meta.skipped === true ? true : prev.rerankSkipped,
-        }))
+        const step = toProgressStep(part.data, Date.now())
+        if (step) updateProgress(part.data.messageId, (prev) => addStep(prev, step))
         return
       }
       if (part.type === "data-title") {
@@ -380,12 +248,7 @@ export function useChatStream({
         return
       }
       if (isAbort) {
-        updateProgress(message.id, (prev) => ({
-          ...prev,
-          completedAt: at,
-          currentStage: "stopped",
-          failedStage: getLastActiveStage(prev),
-        }))
+        updateProgress(message.id, (prev) => stopProgress(prev, at))
         return
       }
       if (isError) {
@@ -399,16 +262,7 @@ export function useChatStream({
           return
         }
         if (attemptInFlight) dispatchConnection({ type: "stream_error", error })
-        // Stream errors carry only a ChatErrorCode as their text (ADR-014).
-        const errorCode = error && isChatErrorCode(error.message) ? error.message : undefined
-        updateProgress(message.id, (prev) => ({
-          ...prev,
-          completedAt: at,
-          currentStage: "error",
-          failedStage: getLastActiveStage(prev),
-          errorMessage: error?.message,
-          errorCode,
-        }))
+        updateProgress(message.id, (prev) => failProgress(prev, error, at))
         // Failed before the server's `start` (e.g. an HTTP error): there is no
         // assistant message yet, so add one to carry the error and a retry.
         setMessages((prev) =>
@@ -418,11 +272,7 @@ export function useChatStream({
         )
         return
       }
-      updateProgress(message.id, (prev) => ({
-        ...prev,
-        completedAt: at,
-        currentStage: "done",
-      }))
+      updateProgress(message.id, (prev) => completeProgress(prev, at))
     },
   })
 
@@ -434,31 +284,13 @@ export function useChatStream({
   // sending would only get a 409, and the Stop button must stay reachable.
   const isLoading = isStreaming || connection.status !== "connected"
 
-  // During an in-page reconnect, keep the removed partial answer on screen until
-  // the replay (same message id, from the `start` chunk) has caught up with it.
-  const visibleMessages = useMemo(() => {
-    if (!resumeSnapshot) return chatMessages
-    const last = chatMessages[chatMessages.length - 1]
-    if (last?.role !== "assistant") return [...chatMessages, resumeSnapshot]
-    if (
-      last.id === resumeSnapshot.id &&
-      getMessageText(last).length < getMessageText(resumeSnapshot).length
-    ) {
-      return [...chatMessages.slice(0, -1), resumeSnapshot]
-    }
-    return chatMessages
-  }, [chatMessages, resumeSnapshot])
+  const visibleMessages = useMemo(
+    () => withResumeSnapshot(chatMessages, resumeSnapshot),
+    [chatMessages, resumeSnapshot]
+  )
 
   useEffect(() => {
-    if (!resumeSnapshot) return
-    const last = chatMessages[chatMessages.length - 1]
-    if (
-      last?.role === "assistant" &&
-      last.id === resumeSnapshot.id &&
-      getMessageText(last).length >= getMessageText(resumeSnapshot).length
-    ) {
-      setResumeSnapshot(null)
-    }
+    if (resumeSnapshot && hasCaughtUp(chatMessages, resumeSnapshot)) setResumeSnapshot(null)
   }, [chatMessages, resumeSnapshot])
 
   // Hold the trailing partial word of the streaming answer back so committed
@@ -476,7 +308,7 @@ export function useChatStream({
 
   // Sources per message, cached by message object so unchanged messages hand
   // memoized cards the same array identities.
-  const sourcesCacheRef = useRef(new WeakMap<ChatUIMessage, DerivedSources>())
+  const sourcesCacheRef = useRef(new WeakMap<ChatUIMessage, MessageSources>())
   const { citationsMap, retrievedChunksMap } = useMemo(() => {
     const citations = new Map<string, RetrievedChunk[]>()
     const retrieved = new Map<string, RetrievedChunk[]>()
@@ -484,13 +316,7 @@ export function useChatStream({
       if (message.role !== "assistant") continue
       let derived = sourcesCacheRef.current.get(message)
       if (!derived) {
-        const chunks = getRetrievedChunks(message)
-        // Sources the reader can see used: the prose's [n] plus the citations
-        // shown inside Answer Components (ADR-017).
-        const used = citedIndices(getMessageText(message))
-        for (const n of componentCitationIndices(message)) used.add(n)
-        const cited = chunks.filter((c) => used.has(c.index))
-        derived = { retrievedChunks: chunks, citations: cited.length > 0 ? cited : NO_CHUNKS }
+        derived = getMessageSources(message)
         sourcesCacheRef.current.set(message, derived)
       }
       if (derived.retrievedChunks.length > 0) retrieved.set(message.id, derived.retrievedChunks)
@@ -645,12 +471,7 @@ export function useChatStream({
       // Stopped while reconnecting: keep the partial answer as shown.
       const snapshot = resumeSnapshot
       setMessages((prev) => (prev.some((m) => m.id === snapshot.id) ? prev : [...prev, snapshot]))
-      updateProgress(snapshot.id, (prev) => ({
-        ...prev,
-        completedAt: Date.now(),
-        currentStage: "stopped",
-        failedStage: getLastActiveStage(prev),
-      }))
+      updateProgress(snapshot.id, (prev) => stopProgress(prev, Date.now()))
     }
     disconnectLocal()
   }, [disconnectLocal, isLoading, isStreaming, requestStop, resumeSnapshot, setMessages, updateProgress])

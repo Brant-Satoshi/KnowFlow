@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react"
 import { AlertCircle, Check, ChevronDown } from "lucide-react"
 import type { useLanguage } from "@/lib/i18n/LanguageContext"
-import type { ActiveProgressStage, AssistantProgress } from "@/lib/hooks/use-chat-stream"
+import type { ActiveProgressStage, AssistantProgress } from "@/lib/chat/progress"
 import { formatDuration } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
