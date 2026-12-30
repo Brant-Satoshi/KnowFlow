@@ -54,7 +54,11 @@ flowchart TD
 | `lib/rag/rerank.ts` | rerank 编排，失败时回退到向量检索顺序 |
 | `lib/llm/prompts.ts` | QA、总结、会话标题 prompt 模板 |
 | `lib/llm/chat.ts` | prompt 选择、LLM 流式调用、非流式生成 |
-| `app/api/chat/stream/route.ts` | 聊天 RAG pipeline 的当前主入口 |
+| `lib/chat/answer-question.ts` | 一次问答的五步编排：召回、重排、拒答判断、生成、保存 |
+| `lib/chat/prepare-turn.ts` | 准备问题和历史：保存新消息，或为重新生成截断旧回答 |
+| `lib/chat/title-task.ts` | 新会话的标题：何时生成、最多等多久 |
+| `lib/chat/ui-message-send.ts` | 把管线的 `send` 事件翻译成 UI Message Stream |
+| `app/api/chat/stream/route.ts` | 聊天接口：校验、运行管理和收尾，中间调用 `answerQuestion` |
 
 ---
 
@@ -168,7 +172,7 @@ embedding: vector('embedding', { dimensions: 1536 })
 POST /api/chat/stream
 ```
 
-当前主流程在 `app/api/chat/stream/route.ts`，核心步骤如下：
+当前主流程在 `lib/chat/answer-question.ts`（由 `app/api/chat/stream/route.ts` 调用），核心步骤如下：
 
 ```typescript
 const recalledChunks = await recallChunks(message, {
@@ -563,7 +567,7 @@ pnpm eval:hybrid-ab -- --knowledge-base-id=<uuid> --dataset-id=<uuid> --rerank=o
 | chat maxDistance | `lib/rag/retrieve.ts` (`RETRIEVAL`) | `1.0` | 实际不卡；0.6 曾误拒 32%（中）/ 53%（英）的可答问题 |
 | rerank topN | `lib/rag/retrieve.ts` (`RETRIEVAL`) | `8` | rerank 后候选窗口 |
 | final chunks | `lib/rag/retrieve.ts` (`RETRIEVAL`) | `5` | prompt 成本和证据噪声 |
-| history messages | `app/api/chat/stream/route.ts` | `8` | 多轮上下文长度 |
+| history messages | `lib/chat/prepare-turn.ts` | `8` | 多轮上下文长度 |
 | rerank enabled | `lib/models.ts` | `RERANK_ENABLED=true` | 是否启用精排 |
 | hybrid recall | `lib/models.ts` | `HYBRID_SEARCH_ENABLED=false` | 是否融合关键词腿（RRF）；默认关闭，见 ADR-010 |
 
@@ -584,7 +588,7 @@ pnpm eval:hybrid-ab -- --knowledge-base-id=<uuid> --dataset-id=<uuid> --rerank=o
 
 ## 11. 后续演进建议
 
-当前聊天 RAG 编排直接写在 `app/api/chat/stream/route.ts` 中。若后续需要在 chat、eval、debug API 中复用完全一致的流程，可以抽出：
+当前聊天 RAG 编排写在 `lib/chat/answer-question.ts` 中，只服务聊天。若后续需要在 chat、eval、debug API 中复用完全一致的流程，可以抽出：
 
 ```text
 lib/rag/pipeline.ts
