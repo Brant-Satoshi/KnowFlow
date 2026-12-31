@@ -277,7 +277,7 @@ interface RetrievedChunk {
 7. onComplete → 落库 messages 行（含 retrievedChunks 快照）
 ```
 
-**流式协议**：AI SDK UI Message Stream（ADR-014），`lib/chat/ui-message-send.ts` 把管线的 `send(event, data)` 翻译成下列块；客户端是 `lib/hooks/use-chat-stream.ts` 里的 `useChat`。
+**流式协议**：AI SDK UI Message Stream（ADR-014），`lib/chat/ui-message-send.ts` 把管线的 `send(event, data)` 翻译成下列块；客户端是 `lib/hooks/use-chat-stream.ts` 里的 `useChat`，请求由 `lib/chat/chat-transport.ts` 发出，每次请求怎样结束由 `lib/chat/finish-outcome.ts` 判断。
 
 | 块 | payload 关键字段 | 时机 |
 | --- | --- | --- |

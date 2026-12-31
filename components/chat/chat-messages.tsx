@@ -3,7 +3,7 @@
 import type { UIMessage } from "ai"
 import { cn } from "@/lib/utils"
 import type { RetrievedChunk } from "@/lib/types"
-import type { AssistantProgress } from "@/lib/hooks/use-chat-stream"
+import type { AssistantProgress } from "@/lib/chat/progress"
 import { AssistantMessageCard } from "@/components/chat/assistant-message-card"
 
 // Stable fallback so memoized cards don't see a fresh [] identity every render.
